@@ -247,11 +247,14 @@ export function createMcpServer(options: McpServerOptions): McpServer {
       const candidate = typeof error === 'object' && error !== null && 'code' in error
         ? (error as { code?: unknown }).code
         : undefined
+      const errorName = error instanceof Error && /^[A-Za-z0-9._:-]{1,64}$/u.test(error.name)
+        ? 'harness_' + error.name.toLowerCase()
+        : 'harness_operation_failed'
       const code = error instanceof TaskServiceError
         ? error.code
         : typeof candidate === 'string' && /^[A-Za-z0-9._:-]{1,128}$/u.test(candidate)
           ? candidate
-          : 'harness_operation_failed'
+          : errorName
       return {
         isError: true,
         content: [{ type: 'text' as const, text: code }],
