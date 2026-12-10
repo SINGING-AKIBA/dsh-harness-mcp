@@ -40,6 +40,8 @@ MCP 层只负责协议、身份、权限、参数校验、任务编排和结果�
 
 插件通过 ctx.webServer.register({ kind: 'exact', path: '/mcp', ... }) 注册路由，不创建第二个 HTTP Listener。
 
+插件 child Context 仅负责自身生命周期、事件和路由注册。调用 Harness 的 Typert-backed Agent / Preset 服务时使用 Cordis root Host Context（Context.root），确保公开服务的 invocation accessor 与宿主运行时保持一致。
+
 OAuth 开启时：
 
 - /mcp 使用 Harness authenticated admission。
@@ -51,7 +53,7 @@ OAuth 开启时：
 
 OAuth 授权不创建第二套用户系统。浏览器授权页复用 Harness ConnectionAuthentication 的已登录 Peer；若浏览器未登录，用户需先通过 DSH 签名入口登录，再重试授权。
 
-OAuth 默认关闭；开启前必须配置 HTTPS publicBaseUrl 和 Host Connection trustedHosts。Host 已加载 Agent Registry、Agent Loop、Agent Preset Registry 与 Session Persistence 时，额外注册 Session/Task 工具；缺少任一服务时保持这些工具不可见。
+OAuth 默认关闭；开启前必须配置 HTTPS publicBaseUrl 和 Host Connection trustedHosts。Host 已加载 Agent Registry、Agent Loop、Agent Default Model、Agent Preset Registry、Session Persistence、Persisted Session Data 和 FileSystem Provider 时，额外注册 Session/Task 工具；缺少任一必需服务时保持这些工具不可见。Agent Preset Registry 还依赖 Cordis Loader / Include 及其声明的 Host peer services。
 
 ## 3. OAuth 与持久化
 
