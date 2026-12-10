@@ -187,6 +187,7 @@ export function createOAuthRoutes(ctx: Context, service: OAuthService) {
         if (req.method !== 'GET' && req.method !== 'POST') return methodNotAllowed(res, 'GET, POST')
         const admission = ctx.connection.authentication.authenticate(requestFacts(req))
         if (!('peer' in admission)) {
+          await service.recordAuthorizationDenied()
           sendHtml(res, 401, renderLoginRequiredPage())
           return
         }
