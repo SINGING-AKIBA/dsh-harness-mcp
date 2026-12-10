@@ -19,6 +19,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import * as SessionPersistenceJsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { ProjectService } from '../src/control/projects.js'
 import { TaskService } from '../src/control/tasks.js'
+import { AuditService } from '../src/audit.js'
 import { createTestHost } from './support.js'
 
 class FixedTextAdapter extends LlmAdapter {
@@ -41,6 +42,7 @@ describe('real Harness Agent task orchestration', () => {
     const host = await createTestHost()
     const projectRoot = await mkdtemp(join(tmpdir(), 'dsh-mcp-agent-project-'))
     let tasks: TaskService | undefined
+    let audit: AuditService | undefined
     let unregisterAdapter: (() => void) | undefined
 
     try {
@@ -74,6 +76,12 @@ describe('real Harness Agent task orchestration', () => {
 
       const presetRows = await tasks.listAgentPresets()
       expect(presetRows).toMatchObject([{ id: 'standard' }])
+      audit = await AuditService.open(ctx)
+      const auditedPresetRows = await audit.run('profile-agent-test', {
+        operation: 'agent_preset.list',
+        resourceType: 'agent_preset_collection',
+      }, () => tasks!.listAgentPresets())
+      expect(auditedPresetRows).toMatchObject([{ id: 'standard' }])
 
       const created = await tasks.createSession(peer, projectId, 'standard')
       expect(created).toMatchObject({ projectId, agentPreset: 'standard' })
@@ -120,6 +128,7 @@ describe('real Harness Agent task orchestration', () => {
       expect(secondLogs.events.some(event => event.summary.includes('second task completed'))).toBe(true)
     } finally {
       unregisterAdapter?.()
+      await audit?.dispose()
       await tasks?.dispose()
       await host.dispose()
       await rm(projectRoot, { recursive: true, force: true })
