@@ -103,7 +103,7 @@ export function createMcpServer(options: McpServerOptions): McpServer {
     },
     async () => {
       const peer = options.getPeer()
-      if (options.authEnabled && !(await requireScope(options, peer, 'mcp:health', 'mcp.health'))) return insufficientScope()
+      if (options.authEnabled && (peer === undefined || !(await requireScope(options, peer, 'mcp:health', 'mcp.health')))) return insufficientScope()
       const result = {
         status: 'ok' as const,
         service: MCP_SERVER_NAME,
@@ -135,7 +135,7 @@ export function createMcpServer(options: McpServerOptions): McpServer {
       },
       async () => {
         const peer = options.getPeer()
-        if (!(await requireScope(options, peer, 'profile:read', 'profile.read'))) return insufficientScope()
+        if (peer === undefined || !(await requireScope(options, peer, 'profile:read', 'profile.read'))) return insufficientScope()
         const profile = options.getProfile(peer)
         if (profile === null) return insufficientScope()
         return {
@@ -170,7 +170,7 @@ export function createMcpServer(options: McpServerOptions): McpServer {
       },
       async () => {
         const peer = options.getPeer()
-        if (!(await requireScope(options, peer, 'projects:read', 'project.read'))) return insufficientScope()
+        if (peer === undefined || !(await requireScope(options, peer, 'projects:read', 'project.read'))) return insufficientScope()
         try {
           const result = { projects: await auditRun(options, peer, { operation: 'project.list', resourceType: 'project_collection' }, () => options.projects!.listProjects(peer)) }
           return {
@@ -195,7 +195,7 @@ export function createMcpServer(options: McpServerOptions): McpServer {
       },
       async ({ projectId }) => {
         const peer = options.getPeer()
-        if (!(await requireScope(options, peer, 'projects:read', 'project.read'))) return insufficientScope()
+        if (peer === undefined || !(await requireScope(options, peer, 'projects:read', 'project.read'))) return insufficientScope()
         try {
           const result = { project: await auditRun(options, peer, { operation: 'project.inspect', resourceType: 'project', resourceId: projectId, projectId }, () => options.projects!.inspectProject(peer, projectId)) }
           return {
@@ -270,7 +270,7 @@ export function createMcpServer(options: McpServerOptions): McpServer {
       },
       async () => {
         const peer = options.getPeer()
-        if (!(await requireScope(options, peer, 'sessions:read', 'session.read'))) return insufficientScope()
+        if (peer === undefined || !(await requireScope(options, peer, 'sessions:read', 'session.read'))) return insufficientScope()
         try {
           const result = { presets: await auditRun(options, peer, { operation: 'agent_preset.list', resourceType: 'agent_preset_collection' }, () => options.tasks!.listAgentPresets()) }
           return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }
@@ -295,7 +295,7 @@ export function createMcpServer(options: McpServerOptions): McpServer {
       },
       async ({ projectId, limit }) => {
         const peer = options.getPeer()
-        if (!(await requireScope(options, peer, 'sessions:read', 'session.read'))) return insufficientScope()
+        if (peer === undefined || !(await requireScope(options, peer, 'sessions:read', 'session.read'))) return insufficientScope()
         try {
           const result = { sessions: await auditRun(options, peer, { operation: 'session.list', resourceType: 'session_collection', projectId }, () => options.tasks!.listSessions(peer, projectId, limit)) }
           return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }
@@ -325,7 +325,7 @@ export function createMcpServer(options: McpServerOptions): McpServer {
       },
       async ({ projectId, agentPreset }) => {
         const peer = options.getPeer()
-        if (!(await requireScope(options, peer, 'sessions:write', 'session.create'))) return insufficientScope()
+        if (peer === undefined || !(await requireScope(options, peer, 'sessions:write', 'session.create'))) return insufficientScope()
         try {
           const result = await auditRun(options, peer, { operation: 'session.create', resourceType: 'session', projectId }, () => options.tasks!.createSession(peer, projectId, agentPreset))
           return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }
@@ -352,7 +352,7 @@ export function createMcpServer(options: McpServerOptions): McpServer {
       },
       async ({ projectId, sessionId, prompt, requestId }) => {
         const peer = options.getPeer()
-        if (!(await requireScope(options, peer, 'tasks:execute', 'task.start'))) return insufficientScope()
+        if (peer === undefined || !(await requireScope(options, peer, 'tasks:execute', 'task.start'))) return insufficientScope()
         try {
           const result = await auditRun(options, peer, { operation: 'task.start', resourceType: 'task', resourceId: sessionId, projectId, sessionId }, () => options.tasks!.startTask(peer, projectId, sessionId, prompt, requestId))
           return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }
@@ -374,7 +374,7 @@ export function createMcpServer(options: McpServerOptions): McpServer {
       },
       async ({ taskId }) => {
         const peer = options.getPeer()
-        if (!(await requireScope(options, peer, 'tasks:read', 'task.read'))) return insufficientScope()
+        if (peer === undefined || !(await requireScope(options, peer, 'tasks:read', 'task.read'))) return insufficientScope()
         try {
           const result = await auditRun(options, peer, { operation: 'task.status', resourceType: 'task', resourceId: taskId, taskId }, () => options.tasks!.getTaskStatus(peer, taskId))
           return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }
@@ -414,7 +414,7 @@ export function createMcpServer(options: McpServerOptions): McpServer {
       },
       async ({ taskId, cursor, limit }) => {
         const peer = options.getPeer()
-        if (!(await requireScope(options, peer, 'tasks:read', 'task.read'))) return insufficientScope()
+        if (peer === undefined || !(await requireScope(options, peer, 'tasks:read', 'task.read'))) return insufficientScope()
         try {
           const result = await auditRun(options, peer, { operation: 'task.logs.read', resourceType: 'task', resourceId: taskId, taskId }, () => options.tasks!.getTaskLogs(peer, taskId, cursor, limit))
           return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }
@@ -445,7 +445,7 @@ export function createMcpServer(options: McpServerOptions): McpServer {
       },
       async ({ taskId }) => {
         const peer = options.getPeer()
-        if (!(await requireScope(options, peer, 'artifacts:read', 'artifact.read'))) return insufficientScope()
+        if (peer === undefined || !(await requireScope(options, peer, 'artifacts:read', 'artifact.read'))) return insufficientScope()
         try {
           const result = { artifacts: await auditRun(options, peer, { operation: 'task.artifacts.list', resourceType: 'task', resourceId: taskId, taskId }, () => options.tasks!.getTaskArtifacts(peer, taskId)) }
           return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }
@@ -477,7 +477,7 @@ export function createMcpServer(options: McpServerOptions): McpServer {
       },
       async ({ artifactId }) => {
         const peer = options.getPeer()
-        if (!(await requireScope(options, peer, 'artifacts:read', 'artifact.read'))) return insufficientScope()
+        if (peer === undefined || !(await requireScope(options, peer, 'artifacts:read', 'artifact.read'))) return insufficientScope()
         try {
           const result = await auditRun(options, peer, { operation: 'artifact.read', resourceType: 'artifact', resourceId: artifactId }, () => options.tasks!.getArtifact(peer, artifactId))
           return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }
@@ -502,7 +502,7 @@ export function createMcpServer(options: McpServerOptions): McpServer {
       },
       async ({ taskId, message }) => {
         const peer = options.getPeer()
-        if (!(await requireScope(options, peer, 'tasks:write', 'task.message'))) return insufficientScope()
+        if (peer === undefined || !(await requireScope(options, peer, 'tasks:write', 'task.message'))) return insufficientScope()
         try {
           const result = await auditRun(options, peer, { operation: 'task.message', resourceType: 'task', resourceId: taskId, taskId }, () => options.tasks!.sendTaskMessage(peer, taskId, message))
           return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }
@@ -524,7 +524,7 @@ export function createMcpServer(options: McpServerOptions): McpServer {
       },
       async ({ taskId }) => {
         const peer = options.getPeer()
-        if (!(await requireScope(options, peer, 'tasks:cancel', 'task.cancel'))) return insufficientScope()
+        if (peer === undefined || !(await requireScope(options, peer, 'tasks:cancel', 'task.cancel'))) return insufficientScope()
         try {
           const result = await auditRun(options, peer, { operation: 'task.cancel', resourceType: 'task', resourceId: taskId, taskId }, () => options.tasks!.cancelTask(peer, taskId))
           return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }
