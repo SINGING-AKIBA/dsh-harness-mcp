@@ -8,6 +8,7 @@ import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-session-data'
+import type {} from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-typert-protocol'
 import { toNodeHandler, type NodeIncomingMessageLike } from '@modelcontextprotocol/node'
 import { createMcpHandler } from '@modelcontextprotocol/server'
@@ -101,7 +102,8 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
       && getService('agentLoop') !== undefined
       && getService('agentPresets') !== undefined
       && getService('sessionPersistence') !== undefined
-      && getService('sessionData') !== undefined) {
+      && getService('sessionData') !== undefined
+      && getService('fs') !== undefined) {
       taskService = new TaskService(ctx, projectService)
       try {
         await taskService.initialize()

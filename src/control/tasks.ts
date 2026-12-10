@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto'
+import { Buffer } from 'node:buffer'
+import { basename, extname } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
+import type { FsInfo, FsTarget } from '@deepseek-ai/dsh-fs'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
@@ -14,6 +17,7 @@ import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-session-data'
+import type {} from '@deepseek-ai/dsh-fs'
 
 const taskStatusSchema = z.enum([
   'queued',
@@ -57,12 +61,30 @@ const sessionAccessSchema = z.object({
 })
 type SessionAccessRecord = z.infer<typeof sessionAccessSchema>
 
+const artifactRecordSchema = z.object({
+  artifactId: z.string().uuid(),
+  taskId: z.string().uuid(),
+  principalId: z.string().min(1).max(64),
+  projectId: z.string().min(8).max(128),
+  sessionId: z.string().min(1).max(128),
+  sourceSeq: z.number().int().nonnegative(),
+  fileIndex: z.number().int().nonnegative(),
+  path: z.string().min(1).max(4096),
+  name: z.string().min(1).max(255),
+  description: z.string().max(1000).optional(),
+  bytes: z.number().int().nonnegative().optional(),
+  createdAt: z.string(),
+})
+type ArtifactRecord = z.infer<typeof artifactRecordSchema>
+
 const taskDomainSpec = defineDomain({
   name: 'harness_mcp_tasks',
   version: 1,
   tables: {
     tasks: domainTable<string, TaskRecord>(taskRecordSchema),
     sessions: domainTable<string, SessionAccessRecord>(sessionAccessSchema),
+    artifacts: domainTable<string, ArtifactRecord>(artifactRecordSchema),
+    artifactIndex: domainTable<string, string>(z.string().uuid()),
   },
 })
 
@@ -97,6 +119,56 @@ export interface SessionCreated {
   createdAt: string
 }
 
+
+
+export interface TaskArtifactSummary {
+  artifactId: string
+  name: string
+  description?: string
+  bytes?: number
+  sourceSeq: number
+}
+
+export interface TaskArtifactContent extends TaskArtifactSummary {
+  mediaType: string
+  contentType: 'text' | 'base64'
+  contentText?: string
+  contentBase64?: string
+}
+
+const MAX_ARTIFACT_BYTES = 512 * 1024
+const MAX_ARTIFACT_SCAN_EVENTS = 10_000
+const ARTIFACT_SCAN_PAGE_SIZE = 200
+
+function artifactMediaType(name: string): string {
+  const extension = extname(name).toLowerCase()
+  const types: Record<string, string> = {
+    '.txt': 'text/plain',
+    '.md': 'text/markdown',
+    '.json': 'application/json',
+    '.csv': 'text/csv',
+    '.html': 'text/html',
+    '.xml': 'application/xml',
+    '.yaml': 'application/yaml',
+    '.yml': 'application/yaml',
+    '.ts': 'text/typescript',
+    '.tsx': 'text/typescript',
+    '.js': 'text/javascript',
+    '.mjs': 'text/javascript',
+    '.css': 'text/css',
+    '.sql': 'application/sql',
+    '.pdf': 'application/pdf',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.zip': 'application/zip',
+    '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  }
+  return types[extension] ?? 'application/octet-stream'
+}
 
 export interface TaskLogEvent {
   seq: number
@@ -248,6 +320,8 @@ export class TaskService {
   private domain?: Domain<typeof taskDomainSpec>
   private taskTable?: KvTable<string, TaskRecord>
   private sessionTable?: KvTable<string, SessionAccessRecord>
+  private artifactTable?: KvTable<string, ArtifactRecord>
+  private artifactIndexTable?: KvTable<string, string>
   private readonly handles = new Map<string, AgentHandle>()
   private readonly watchGeneration = new Map<string, number>()
   private readonly sessionQueues = new Map<string, Promise<void>>()
@@ -268,11 +342,23 @@ export class TaskService {
     return this.sessionTable
   }
 
+  private get artifacts(): KvTable<string, ArtifactRecord> {
+    if (this.artifactTable === undefined) throw new Error('artifact storage is not initialized')
+    return this.artifactTable
+  }
+
+  private get artifactIndex(): KvTable<string, string> {
+    if (this.artifactIndexTable === undefined) throw new Error('artifact index storage is not initialized')
+    return this.artifactIndexTable
+  }
+
   /** Open durable task metadata and fail closed on tasks that crossed a process boundary unsettled. */
   async initialize(): Promise<void> {
     this.domain = await this.ctx.storageDomain.open(taskDomainSpec)
     this.taskTable = this.domain.table('tasks')
     this.sessionTable = this.domain.table('sessions')
+    this.artifactTable = this.domain.table('artifacts')
+    this.artifactIndexTable = this.domain.table('artifactIndex')
     for (const [taskId, record] of [...this.table.entries()]) {
       if (!isActive(record.status)) continue
       const now = new Date().toISOString()
@@ -579,6 +665,160 @@ export class TaskService {
     return summary(latest)
   }
 
+
+
+  private async resolveArtifactTarget(
+    project: AuthorizedProject,
+    path: string,
+  ): Promise<{ target: FsTarget; info: FsInfo } | undefined> {
+    try {
+      const root = await this.ctx.fs.resolve(project.path)
+      const entry = await this.ctx.fs.lstat(path, { cwd: project.path })
+      if (entry === undefined || entry.type !== 'file') return undefined
+      const target = await this.ctx.fs.resolve(path, { cwd: project.path })
+      if (!this.ctx.fs.contains(root, target)) return undefined
+      const info = await this.ctx.fs.stat(target)
+      if (info === undefined || info.type !== 'file') return undefined
+      return { target, info }
+    } catch {
+      return undefined
+    }
+  }
+
+  private async collectTaskArtifacts(
+    peer: PeerScope,
+    task: TaskRecord,
+    project: AuthorizedProject,
+    data: import('@deepseek-ai/dsh-session-data').ReadonlySessionData,
+  ): Promise<TaskArtifactSummary[]> {
+    const found: TaskArtifactSummary[] = []
+    const end = Number(data.seq)
+    let from = task.startSeq
+    let scanned = 0
+
+    while (from < end) {
+      const to = Math.min(from + ARTIFACT_SCAN_PAGE_SIZE, end)
+      const events = await data.readEvents(SessionLogOffset(from), SessionLogOffset(to))
+      scanned += events.length
+      if (scanned > MAX_ARTIFACT_SCAN_EVENTS) {
+        throw new TaskServiceError('artifact_scan_limit_exceeded')
+      }
+
+      for (const event of events) {
+        if (String(event.type) !== 'deliverables/presented') continue
+        const payload = event.data as unknown as { files?: unknown[] }
+        if (!Array.isArray(payload.files)) continue
+        for (let fileIndex = 0; fileIndex < payload.files.length; fileIndex++) {
+          const file = payload.files[fileIndex]
+          if (typeof file !== 'object' || file === null || !('path' in file)) continue
+          const path = (file as { path?: unknown }).path
+          if (typeof path !== 'string' || path.trim().length === 0) continue
+          const target = await this.resolveArtifactTarget(project, path)
+          if (target === undefined) continue
+
+          const sourceKey = task.sessionId + ':' + Number(event.seq) + ':' + fileIndex
+          let artifactId = this.artifactIndex.get(sourceKey)
+          if (artifactId === undefined || this.artifacts.get(artifactId) === undefined) {
+            artifactId = randomUUID()
+            const name = basename(path.replace(/\\\\/gu, '/')) || 'artifact'
+            const description = (file as { description?: unknown }).description
+            const record: ArtifactRecord = {
+              artifactId,
+              taskId: task.taskId,
+              principalId: principalProfileId(peer.principal),
+              projectId: task.projectId,
+              sessionId: task.sessionId,
+              sourceSeq: Number(event.seq),
+              fileIndex,
+              path,
+              name: name.slice(0, 255),
+              ...(typeof description === 'string' ? { description: description.slice(0, 1000) } : {}),
+              ...(target.info.size === undefined ? {} : { bytes: target.info.size }),
+              createdAt: new Date().toISOString(),
+            }
+            await this.artifacts.put(artifactId, record)
+            await this.artifactIndex.put(sourceKey, artifactId)
+          }
+          const stored = this.artifacts.get(artifactId)
+          if (stored !== undefined) {
+            found.push({
+              artifactId: stored.artifactId,
+              name: stored.name,
+              ...(stored.description === undefined ? {} : { description: stored.description }),
+              ...(stored.bytes === undefined ? {} : { bytes: stored.bytes }),
+              sourceSeq: stored.sourceSeq,
+            })
+          }
+        }
+      }
+      from = to
+    }
+
+    return found.sort((left, right) => left.sourceSeq - right.sourceSeq)
+  }
+
+  async getTaskArtifacts(peer: PeerScope, taskId: string): Promise<TaskArtifactSummary[]> {
+    const task = await this.ownedTask(peer, taskId)
+    let project: AuthorizedProject
+    try {
+      project = await this.projects.requireProject(peer, task.projectId)
+    } catch {
+      throw new TaskServiceError('project_not_found_or_not_authorized')
+    }
+    let data: import('@deepseek-ai/dsh-session-data').ReadonlySessionData
+    try {
+      data = await this.ctx.sessionData.open(SessionId(task.sessionId), { mode: 'read' })
+    } catch {
+      throw new TaskServiceError('session_history_unavailable')
+    }
+    if (data.header.cwd !== project.path || data.header.agentPreset !== task.agentPreset) {
+      throw new TaskServiceError('session_project_mismatch')
+    }
+    return await this.collectTaskArtifacts(peer, task, project, data)
+  }
+
+  async getArtifact(peer: PeerScope, artifactId: string): Promise<TaskArtifactContent> {
+    const record = this.artifacts.get(artifactId)
+    if (record === undefined || record.principalId !== principalProfileId(peer.principal)) {
+      throw new TaskServiceError('artifact_not_found')
+    }
+    const task = await this.ownedTask(peer, record.taskId)
+    if (task.sessionId !== record.sessionId || task.projectId !== record.projectId) {
+      throw new TaskServiceError('artifact_not_found')
+    }
+    let project: AuthorizedProject
+    try {
+      project = await this.projects.requireProject(peer, record.projectId)
+    } catch {
+      throw new TaskServiceError('project_not_found_or_not_authorized')
+    }
+    const resolved = await this.resolveArtifactTarget(project, record.path)
+    if (resolved === undefined) throw new TaskServiceError('artifact_file_missing_or_outside_project')
+    if (resolved.info.size !== undefined && resolved.info.size > MAX_ARTIFACT_BYTES) {
+      throw new TaskServiceError('artifact_too_large')
+    }
+
+    let bytes: Uint8Array
+    try {
+      bytes = await this.ctx.fs.readBytes(resolved.target, undefined, MAX_ARTIFACT_BYTES)
+    } catch {
+      throw new TaskServiceError('artifact_read_failed_or_too_large')
+    }
+    const base = {
+      artifactId: record.artifactId,
+      name: record.name,
+      ...(record.description === undefined ? {} : { description: record.description }),
+      bytes: bytes.byteLength,
+      sourceSeq: record.sourceSeq,
+      mediaType: artifactMediaType(record.name),
+    }
+    try {
+      const contentText = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+      return { ...base, contentType: 'text', contentText: redactLogText(contentText) }
+    } catch {
+      return { ...base, contentType: 'base64', contentBase64: Buffer.from(bytes).toString('base64') }
+    }
+  }
 
   /** Read a bounded, redacted projection of the task's persisted Session events. */
   async getTaskLogs(
