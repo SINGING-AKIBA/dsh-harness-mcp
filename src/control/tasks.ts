@@ -139,8 +139,10 @@ export interface TaskArtifactContent extends TaskArtifactSummary {
   contentBase64?: string
 }
 
-const MAX_ARTIFACT_BYTES = 512 * 1024
+const MAX_TEXT_ARTIFACT_BYTES = 128 * 1024
+const MAX_BINARY_ARTIFACT_BYTES = 32 * 1024
 const MAX_ARTIFACT_SCAN_EVENTS = 10_000
+const MAX_ARTIFACTS_PER_TASK = 100
 const ARTIFACT_SCAN_PAGE_SIZE = 200
 
 function artifactMediaType(name: string): string {
@@ -160,6 +162,11 @@ function artifactMediaType(name: string): string {
     '.mjs': 'text/javascript',
     '.css': 'text/css',
     '.sql': 'application/sql',
+    '.log': 'text/plain',
+    '.py': 'text/x-python',
+    '.sh': 'text/x-shellscript',
+    '.go': 'text/x-go',
+    '.rs': 'text/x-rust',
     '.pdf': 'application/pdf',
     '.png': 'image/png',
     '.jpg': 'image/jpeg',
@@ -703,16 +710,19 @@ export class TaskService {
     peer: PeerScope,
     task: TaskRecord,
     project: AuthorizedProject,
-    data: import('@deepseek-ai/dsh-session-data').ReadonlySessionData,
+    data: {
+      seq: number
+      readEvents: (from: number, to: number) => Promise<import('@deepseek-ai/dsh-session').SessionEvent[]>
+    },
   ): Promise<TaskArtifactSummary[]> {
     const found: TaskArtifactSummary[] = []
-    const end = Number(data.seq)
+    const end = data.seq
     let from = task.startSeq
     let scanned = 0
 
     while (from < end) {
       const to = Math.min(from + ARTIFACT_SCAN_PAGE_SIZE, end)
-      const events = await data.readEvents(SessionLogOffset(from), SessionLogOffset(to))
+      const events = await data.readEvents(from, to)
       scanned += events.length
       if (scanned > MAX_ARTIFACT_SCAN_EVENTS) {
         throw new TaskServiceError('artifact_scan_limit_exceeded')
@@ -756,6 +766,9 @@ export class TaskService {
           }
           const stored = this.artifacts.get(artifactId)
           if (stored !== undefined) {
+            if (found.length >= MAX_ARTIFACTS_PER_TASK) {
+              throw new TaskServiceError('artifact_count_limit_exceeded')
+            }
             found.push({
               artifactId: stored.artifactId,
               name: stored.name,
@@ -780,16 +793,8 @@ export class TaskService {
     } catch {
       throw new TaskServiceError('project_not_found_or_not_authorized')
     }
-    let data: import('@deepseek-ai/dsh-session-data').ReadonlySessionData
-    try {
-      data = await this.ctx.sessionData.open(SessionId(task.sessionId), { mode: 'read' })
-    } catch {
-      throw new TaskServiceError('session_history_unavailable')
-    }
-    if (data.header.cwd !== project.path || data.header.agentPreset !== task.agentPreset) {
-      throw new TaskServiceError('session_project_mismatch')
-    }
-    return await this.collectTaskArtifacts(peer, task, project, data)
+    return await this.withTaskSession(task, project, async session =>
+      await this.collectTaskArtifacts(peer, task, project, session))
   }
 
   async getArtifact(peer: PeerScope, artifactId: string): Promise<TaskArtifactContent> {
@@ -812,14 +817,23 @@ export class TaskService {
     if (String(resolved.info.version) !== record.version) {
       throw new TaskServiceError('artifact_changed_since_presentation')
     }
-    if (resolved.info.size !== undefined && resolved.info.size > MAX_ARTIFACT_BYTES) {
-      throw new TaskServiceError('artifact_too_large')
+    const mediaType = artifactMediaType(record.name)
+    const textLike = mediaType.startsWith('text/')
+      || ['application/json', 'application/xml', 'application/yaml', 'application/sql'].includes(mediaType)
+    const maxBytes = textLike ? MAX_TEXT_ARTIFACT_BYTES : MAX_BINARY_ARTIFACT_BYTES
+    if (resolved.info.size !== undefined && resolved.info.size > maxBytes) {
+      throw new TaskServiceError(textLike ? 'artifact_text_too_large' : 'artifact_binary_too_large')
     }
 
     let bytes: Uint8Array
     try {
-      bytes = await this.ctx.fs.readBytes(resolved.target, undefined, MAX_ARTIFACT_BYTES)
-    } catch {
+      bytes = await this.ctx.fs.readBytes(resolved.target, undefined, maxBytes)
+      const afterRead = await this.ctx.fs.stat(resolved.target)
+      if (afterRead === undefined || String(afterRead.version) !== String(resolved.info.version)) {
+        throw new TaskServiceError('artifact_changed_during_read')
+      }
+    } catch (error) {
+      if (error instanceof TaskServiceError) throw error
       throw new TaskServiceError('artifact_read_failed_or_too_large')
     }
     const base = {
@@ -828,7 +842,7 @@ export class TaskService {
       ...(record.description === undefined ? {} : { description: record.description }),
       bytes: bytes.byteLength,
       sourceSeq: record.sourceSeq,
-      mediaType: artifactMediaType(record.name),
+      mediaType,
     }
     try {
       const contentText = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
