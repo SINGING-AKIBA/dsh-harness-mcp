@@ -62,7 +62,7 @@ export type OAuthCodeRecord = z.infer<typeof codeSchema>
 export type OAuthGrantRecord = z.infer<typeof grantSchema>
 
 export const OAuthDomain = defineDomain({
-  name: 'dsh-harness-mcp-oauth',
+  name: 'dsh_harness_mcp_oauth',
   version: 1,
   tables: {
     clients: domainTable<string, OAuthClientRecord>(clientSchema),
