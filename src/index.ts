@@ -18,6 +18,7 @@ import { OAuthService } from './oauth/service.js'
 import { normalizePublicBaseUrl } from './oauth/utils.js'
 import { createMcpServer } from './server.js'
 import { ProjectService } from './control/projects.js'
+import { AuditService } from './audit.js'
 import { TaskService } from './control/tasks.js'
 
 export { Config }
@@ -34,15 +35,20 @@ export const inject = ['webServer', 'connection', 'connection.authentication', '
 export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
   const requestPeer = new AsyncLocalStorage<PeerScope | undefined>()
   let oauthService: OAuthService | undefined
+  let auditService: AuditService | undefined
   const projectService = config.oauthEnabled ? new ProjectService(ctx, config) : undefined
   let taskService: TaskService | undefined
   if (config.oauthEnabled) {
+    auditService = await AuditService.open(ctx)
+    const ownedAuditService = auditService
+    ctx.effect(() => () => ownedAuditService.dispose(), 'harness-mcp: audit storage')
+
     const publicBaseUrl = normalizePublicBaseUrl(config.publicBaseUrl)
     oauthService = await OAuthService.open(ctx, {
       publicBaseUrl,
       accessTokenTtlSeconds: config.accessTokenTtlSeconds,
       refreshTokenTtlDays: config.refreshTokenTtlDays,
-    })
+    }, auditService)
 
     // Registration is scoped to this plugin and is automatically withdrawn on unload.
     ctx.connection.authentication.register({
@@ -80,6 +86,11 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
         socket: request.socket,
       })
       if (bearerPeer === undefined) {
+        await auditService?.denied(undefined, {
+          operation: 'mcp.authenticate',
+          resourceType: 'mcp_endpoint',
+          resourceId: '/mcp',
+        }, 'missing_or_invalid_bearer')
         response.writeHead(401, {
           'www-authenticate': 'Bearer resource_metadata="' + resourceMetadataUrl + '", scope="mcp:health"',
           'cache-control': 'no-store',
@@ -124,6 +135,7 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
     getProfile: peer => oauthService?.getProfile(peer) ?? null,
     ...(projectService === undefined ? {} : { projects: projectService }),
     ...(taskService === undefined ? {} : { tasks: taskService }),
+    ...(auditService === undefined ? {} : { audit: auditService }),
   }))
   const handle = toNodeHandler(mcpHandler)
 
