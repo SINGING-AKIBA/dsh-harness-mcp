@@ -37,7 +37,7 @@ MCP 服务可以读取项目数据、创建 Agent 任务并触发工具执行，
 - OAuth Peer 使用 interactions=none。
 - 工具执行仍需校验当前 Peer 和具体 scope；工具元数据不构成授权边界。
 
-当前 scope 包含 mcp:health、profile:read、projects:read、sessions:read、sessions:write、tasks:read、tasks:execute、tasks:write、tasks:cancel 和 offline_access。每次工具调用仍需同时通过 scope 与项目/Session/Task 资源授权。
+当前 scope 包含 mcp:health、profile:read、projects:read、sessions:read、sessions:write、tasks:read、tasks:execute、tasks:write、tasks:cancel、artifacts:read 和 offline_access。每次工具调用仍需同时通过 scope 与项目/Session/Task 资源授权。
 
 OAuth 默认关闭。开启时必须设置 publicBaseUrl 为 HTTPS origin，并在 Host Connection trustedHosts 中允许该公共主机。不得将默认关闭的 health-only 模式误认为完整远程控制服务。
 
@@ -90,11 +90,11 @@ MCP 的工具注解只帮助 ChatGPT 识别操作性质，不构成权限边界�
 - 完整环境变量和其他凭据
 - 未经必要性审查的文件内容
 
-日志和 MCP 输出均有分页、字节数和超时上限。
+日志和 MCP 输出均有分页、字节数和超时上限。任务日志响应显式返回 retentionGap；当前 Harness SessionData 后端提供连续完整事件日志且未配置历史裁剪，因此当前实现返回 false，读取失败则返回明确错误。\n\n审计记录持久化于独立 Storage Domain，覆盖 MCP 写操作、取消、产物读取、OAuth client/grant 生命周期，以及 scope/资源授权拒绝。审计只记录 actor profile ID、操作名、资源 ID、结果/错误码与时间；不记录 prompt、消息正文、文件内容、宿主路径、access/refresh token 或授权码。记录保留最近 90 天且最多 100,000 条。
 
 ## 8. 当前状态
 
-OAuth bootstrap 已有本地端到端测试，覆盖 DCR、PKCE、授权同意、MCP bearer admission、scope 检查、refresh rotation 和 revocation。项目工具及条件启用的 Session/Task 工具均在服务端执行资源授权，Session 所有权按 principal 持久化。任务日志仅输出有界事件摘要，省略原始工具参数与工具输出，并对文本凭据进行常见格式脱敏。产物仅来自 Agent 显式 `deliverables/presented` 事件；读取时重新验证项目目录包含关系、拒绝符号链接和非普通文件、检查文件版本，并限制为 512 KiB。真实 ChatGPT 产品连接与部署 Host 登录仍需单独验收；完整写操作审计尚未实现。
+OAuth bootstrap 已有本地端到端测试，覆盖 DCR、PKCE、授权同意、MCP bearer admission、scope 检查、refresh rotation 和 revocation。项目工具及条件启用的 Session/Task 工具均在服务端执行资源授权，Session 所有权按 principal 持久化。任务日志仅输出有界事件摘要，省略原始工具参数与工具输出，并对文本凭据进行常见格式脱敏。产物仅来自 Agent 显式 `deliverables/presented` 事件；读取时重新验证项目目录包含关系、拒绝符号链接和非普通文件、检查文件版本，并限制为文本 128 KiB、二进制 32 KiB。持久化审计已接入 MCP 工具和 OAuth client/grant 操作；真实 ChatGPT 产品连接、部署 Host 登录及完整真实 Agent Host 集成测试仍需单独验收。
 
 参考：
 
