@@ -35,7 +35,9 @@
 
 publicBaseUrl 必须是对 ChatGPT 可访问的 HTTPS origin，不带路径、query 或 fragment。开发环境可以使用 localhost / 127.0.0.1 / ::1 的 HTTP origin。
 
-OAuth 默认关闭；没有 publicBaseUrl 时不要启用。\n\n项目来源优先使用 Harness Workspace Registry；只有 Host 未提供该服务时才使用 projectAllowlist。projectAllowlist 的 path 必须是绝对、真实存在的目录，符号链接路径会被拒绝。无论项目来源如何，非 owner 身份都必须在 projectAccess 中按 get_profile 返回的稳定 profileId 显式授权 projectId；owner 身份可访问全部已登记项目。
+OAuth 默认关闭；没有 publicBaseUrl 时不要启用。
+
+项目来源优先使用 Harness Workspace Registry；只有 Host 未提供该服务时才使用 projectAllowlist。projectAllowlist 的 path 必须是绝对、真实存在的目录，符号链接路径会被拒绝。无论项目来源如何，非 owner 身份都必须在 projectAccess 中按 get_profile 返回的稳定 profileId 显式授权 projectId；owner 身份可访问全部已登记项目。
 
 ## 3. Host Connection 信任配置
 
