@@ -186,10 +186,11 @@ export function createOAuthRoutes(ctx: Context, service: OAuthService) {
       handler: async (req: IncomingMessage, res: ServerResponse) => {
         if (req.method !== 'GET' && req.method !== 'POST') return methodNotAllowed(res, 'GET, POST')
         const admission = ctx.connection.authentication.authenticate(requestFacts(req))
-        if (admission === undefined) {
+        if (!('peer' in admission)) {
           sendHtml(res, 401, renderLoginRequiredPage())
           return
         }
+        const peer = admission.peer
         try {
           if (req.method === 'GET') {
             const params = new URL(req.url ?? '/', origin).searchParams
@@ -202,7 +203,7 @@ export function createOAuthRoutes(ctx: Context, service: OAuthService) {
               codeChallengeMethod: params.get('code_challenge_method') ?? '',
               resource: params.get('resource') ?? '',
               scope: params.get('scope') ?? '',
-            }, admission.principal)
+            }, peer.principal)
             sendHtml(res, 200, renderConsentPage(consent))
             return
           }
@@ -210,7 +211,7 @@ export function createOAuthRoutes(ctx: Context, service: OAuthService) {
           const form = await readForm(req)
           const redirectUrl = await service.approveAuthorization(
             form.get('consent_id') ?? '',
-            admission.principal,
+            peer.principal,
             form.get('decision') === 'approve',
           )
           res.writeHead(302, { location: redirectUrl, 'cache-control': 'no-store' })
