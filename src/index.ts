@@ -12,6 +12,7 @@ import { createOAuthRoutes } from './oauth/http.js'
 import { OAuthService } from './oauth/service.js'
 import { normalizePublicBaseUrl } from './oauth/utils.js'
 import { createMcpServer } from './server.js'
+import { ProjectService } from './control/projects.js'
 
 export { Config }
 export const name = 'harness-mcp'
@@ -27,6 +28,7 @@ export const inject = ['webServer', 'connection', 'connection.authentication', '
 export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
   const requestPeer = new AsyncLocalStorage<PeerScope | undefined>()
   let oauthService: OAuthService | undefined
+  const projectService = config.oauthEnabled ? new ProjectService(ctx, config) : undefined
   if (config.oauthEnabled) {
     const publicBaseUrl = normalizePublicBaseUrl(config.publicBaseUrl)
     oauthService = await OAuthService.open(ctx, {
@@ -91,6 +93,7 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
     getPeer: () => requestPeer.getStore(),
     hasScope: (peer, scope) => oauthService?.hasScope(peer, scope) ?? false,
     getProfile: peer => oauthService?.getProfile(peer) ?? null,
+    projects: projectService,
   }))
   const handle = toNodeHandler(mcpHandler)
 

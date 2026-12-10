@@ -56,6 +56,7 @@ describe('OAuth 2.1 authorization code + PKCE', () => {
       publicBaseUrl: host.origin,
       accessTokenTtlSeconds: 3600,
       refreshTokenTtlDays: 30,
+      projectAllowlist: [{ id: 'project-test-0001', title: 'Test Project', path: host.storageRoot }],
     })
   })
 
@@ -115,7 +116,7 @@ describe('OAuth 2.1 authorization code + PKCE', () => {
     authorizeUrl.searchParams.set('response_type', 'code')
     authorizeUrl.searchParams.set('client_id', clientId)
     authorizeUrl.searchParams.set('redirect_uri', redirectUri)
-    authorizeUrl.searchParams.set('scope', 'mcp:health profile:read offline_access')
+    authorizeUrl.searchParams.set('scope', 'mcp:health profile:read projects:read offline_access')
     authorizeUrl.searchParams.set('state', 'state-for-test')
     authorizeUrl.searchParams.set('code_challenge', challenge)
     authorizeUrl.searchParams.set('code_challenge_method', 'S256')
@@ -164,7 +165,7 @@ describe('OAuth 2.1 authorization code + PKCE', () => {
     const mcpClient = await connectWithToken(host.origin, accessToken)
     try {
       const tools = await mcpClient.listTools()
-      expect(tools.tools.map(tool => tool.name)).toEqual(['health', 'get_profile'])
+      expect(tools.tools.map(tool => tool.name)).toEqual(['health', 'get_profile', 'list_projects', 'inspect_project'])
 
       const profile = await mcpClient.callTool({ name: 'get_profile', arguments: {} })
       expect(profile.isError).not.toBe(true)
@@ -173,6 +174,29 @@ describe('OAuth 2.1 authorization code + PKCE', () => {
       const health = await mcpClient.callTool({ name: 'health', arguments: {} })
       expect(health.isError).not.toBe(true)
       expect(health.structuredContent).toMatchObject({ status: 'ok', service: 'dsh-harness-mcp' })
+
+      const projects = await mcpClient.callTool({ name: 'list_projects', arguments: {} })
+      expect(projects.isError).not.toBe(true)
+      expect(projects.structuredContent).toMatchObject({
+        projects: [{ projectId: 'project-test-0001', title: 'Test Project', status: 'ok', sessionCount: 0 }],
+      })
+      expect(JSON.stringify(projects.structuredContent)).not.toContain(host.storageRoot)
+
+      const project = await mcpClient.callTool({
+        name: 'inspect_project',
+        arguments: { projectId: 'project-test-0001' },
+      })
+      expect(project.isError).not.toBe(true)
+      expect(project.structuredContent).toMatchObject({
+        project: { projectId: 'project-test-0001', title: 'Test Project', status: 'ok' },
+      })
+
+      const pathAsId = await mcpClient.callTool({
+        name: 'inspect_project',
+        arguments: { projectId: '../etc/passwd' },
+      })
+      expect(pathAsId.isError).toBe(true)
+      expect(pathAsId.content).toContainEqual(expect.objectContaining({ text: 'project_not_found' }))
     } finally {
       await mcpClient.close()
     }
@@ -181,7 +205,7 @@ describe('OAuth 2.1 authorization code + PKCE', () => {
     // request remains bound to the OAuth grant Peer rather than the cookie Peer.
     const mixedClient = await connectWithToken(host.origin, accessToken, true)
     try {
-      expect((await mixedClient.listTools()).tools.map(tool => tool.name)).toEqual(['health', 'get_profile'])
+      expect((await mixedClient.listTools()).tools.map(tool => tool.name)).toEqual(['health', 'get_profile', 'list_projects', 'inspect_project'])
     } finally {
       await mixedClient.close()
     }

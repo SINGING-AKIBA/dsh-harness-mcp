@@ -5,6 +5,7 @@ import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
 export const SUPPORTED_SCOPES = [
   'mcp:health',
   'profile:read',
+  'projects:read',
   'offline_access',
 ] as const
 
