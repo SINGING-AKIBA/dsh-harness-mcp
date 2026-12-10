@@ -20,7 +20,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import * as SessionPersistenceJsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { ProjectService } from '../src/control/projects.js'
 import { TaskDomain, TaskService, type TaskRecord } from '../src/control/tasks.js'
-import { principalProfileId } from '../src/oauth/utils.js'
+import { principalFingerprint, principalProfileId } from '../src/oauth/utils.js'
 import { AuditService } from '../src/audit.js'
 import { createTestHost } from './support.js'
 
@@ -109,9 +109,15 @@ describe('real Harness Agent task orchestration', () => {
         principal: { kind: 'owner' },
       } as unknown as PeerScope
       const projectId = 'project-agent-test-0001'
+      const otherPrincipal = { kind: 'member', subject: 'other-agent-user' }
+      const otherProfileId = 'dsh-' + principalFingerprint(otherPrincipal as never).slice(0, 20)
+      const otherPeer = {
+        id: 'mcp-agent-other-peer',
+        principal: otherPrincipal,
+      } as unknown as PeerScope
       const projects = new ProjectService(ctx, {
         projectAllowlist: [{ id: projectId, title: 'Agent Integration Project', path: projectRoot }],
-        projectAccess: [],
+        projectAccess: [{ profileId: otherProfileId, projectIds: [projectId] }],
       })
       tasks = new TaskService(ctx, projects)
       await tasks.initialize()
@@ -146,6 +152,11 @@ describe('real Harness Agent task orchestration', () => {
       const firstLogs = await tasks.getTaskLogs(peer, firstTaskId)
       expect(firstLogs.events.some(event => event.summary.includes('first task completed'))).toBe(true)
       expect(firstLogs.retentionGap).toBe(false)
+
+      // A second principal has project access, but does not own this MCP-created Session or Task.
+      expect(await tasks.listSessions(otherPeer, projectId)).toEqual([])
+      await expect(tasks.getTaskStatus(otherPeer, firstTaskId)).rejects.toMatchObject({ code: 'task_not_found' })
+      await expect(tasks.cancelTask(otherPeer, firstTaskId)).rejects.toMatchObject({ code: 'task_not_found' })
 
       await expect(tasks.startTask(
         peer,
@@ -200,9 +211,12 @@ describe('real Harness Agent task orchestration', () => {
       const started = await tasks.startTask(peer, projectId, session.sessionId, 'Wait until this task is cancelled.', randomUUID())
       await adapter.started
 
-      const cancelled = await tasks.cancelTask(peer, started.taskId)
-      expect(cancelled.status).toBe('cancelled')
-      expect(cancelled.terminalReason).toBe('user')
+      const cancelResults = await Promise.all([
+        tasks.cancelTask(peer, started.taskId),
+        tasks.cancelTask(peer, started.taskId),
+      ])
+      expect(cancelResults.map(result => result.status)).toEqual(['cancelled', 'cancelled'])
+      expect(cancelResults[0]?.terminalReason).toBe('user')
       expect((await tasks.getTaskStatus(peer, started.taskId)).status).toBe('cancelled')
     } finally {
       unregisterAdapter?.()
