@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { describe, expect, it } from 'vitest'
@@ -15,6 +15,7 @@ import { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import * as SessionPersistenceJsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
+import type {} from '@deepseek-ai/dsh-tool-present'
 import { ProjectService } from '../src/control/projects.js'
 import { TaskDomain, TaskService, type TaskRecord } from '../src/control/tasks.js'
 import { principalFingerprint, principalProfileId } from '../src/oauth/utils.js'
@@ -217,6 +218,79 @@ describe('real Harness Agent task orchestration', () => {
       await rm(projectRoot, { recursive: true, force: true })
     }
   }, 15_000)
+
+  it('indexes only in-project regular deliverables and enforces artifact read boundaries', async () => {
+    const host = await createTestHost()
+    const projectRoot = await mkdtemp(join(tmpdir(), 'dsh-mcp-artifact-project-'))
+    const outsideRoot = await mkdtemp(join(tmpdir(), 'dsh-mcp-artifact-outside-'))
+    let tasks: TaskService | undefined
+    let unregisterAdapter: (() => void) | undefined
+    try {
+      unregisterAdapter = await mountAgentRuntime(host, new FixedTextAdapter(['artifact test task completed']))
+      const peer = {
+        id: 'mcp-artifact-owner-peer',
+        principal: { kind: 'owner' },
+      } as unknown as PeerScope
+      const otherPrincipal = { kind: 'member', subject: 'other-artifact-user' }
+      const otherProfileId = 'dsh-' + principalFingerprint(otherPrincipal as never).slice(0, 20)
+      const otherPeer = {
+        id: 'mcp-artifact-other-peer',
+        principal: otherPrincipal,
+      } as unknown as PeerScope
+      const projectId = 'project-artifact-test-0001'
+      const projects = new ProjectService(host.ctx, {
+        projectAllowlist: [{ id: projectId, title: 'Artifact Integration Project', path: projectRoot }],
+        projectAccess: [{ profileId: otherProfileId, projectIds: [projectId] }],
+      })
+      tasks = new TaskService(host.ctx, projects)
+      await tasks.initialize()
+
+      const safePath = join(projectRoot, 'result.txt')
+      const outsidePath = join(outsideRoot, 'outside.txt')
+      const symlinkPath = join(projectRoot, 'outside-link.txt')
+      await writeFile(safePath, 'result api_key=artifact-secret-value')
+      await writeFile(outsidePath, 'outside data')
+      await symlink(outsidePath, symlinkPath)
+
+      const session = await tasks.createSession(peer, projectId, 'standard')
+      const agent = host.ctx.agents.get(SessionId(session.sessionId))
+      expect(agent).toBeDefined()
+      const started = await tasks.startTask(peer, projectId, session.sessionId, 'Complete the artifact integration task.', randomUUID())
+      await agent!.whenIdle()
+
+      agent!.session.append('deliverables/presented', {
+        turn: 1,
+        callId: 'artifact-present-test' as never,
+        files: [
+          { path: await realpath(safePath), description: 'Safe result' },
+          { path: symlinkPath, description: 'Symlink escape' },
+          { path: outsidePath, description: 'Outside project' },
+        ],
+      })
+
+      const artifacts = await tasks.getTaskArtifacts(peer, started.taskId)
+      expect(artifacts).toHaveLength(1)
+      expect(artifacts[0]).toMatchObject({ name: 'result.txt', description: 'Safe result' })
+      const artifactId = artifacts[0]!.artifactId
+
+      const content = await tasks.getArtifact(peer, artifactId)
+      expect(content.contentType).toBe('text')
+      if (content.contentType !== 'text') throw new Error('expected text artifact')
+      expect(content.contentText).toContain('[REDACTED]')
+      expect(content.contentText).not.toContain('artifact-secret-value')
+
+      await expect(tasks.getArtifact(otherPeer, artifactId)).rejects.toMatchObject({ code: 'artifact_not_found' })
+
+      await writeFile(safePath, 'modified result with a different size')
+      await expect(tasks.getArtifact(peer, artifactId)).rejects.toMatchObject({ code: 'artifact_changed_since_presentation' })
+    } finally {
+      unregisterAdapter?.()
+      await tasks?.dispose()
+      await host.dispose()
+      await rm(projectRoot, { recursive: true, force: true })
+      await rm(outsideRoot, { recursive: true, force: true })
+    }
+  })
 
   it('marks persisted unsettled tasks interrupted on restart without replaying them', async () => {
     const host = await createTestHost()
