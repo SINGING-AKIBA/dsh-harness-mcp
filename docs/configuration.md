@@ -6,7 +6,9 @@
 - 使用标准 Web Profile。
 - Profile 已加载 WebServer、client-connection、storage-json 和 storage-domain。
 - Harness 已配置一种浏览器身份认证 Provider，使登录后的浏览器请求能够解析为 Harness Peer。
-- 如需 Session/Task 工具，Profile 还必须加载 Agent Registry、Agent Loop、Agent Default Model、Agent Preset Registry、Session Persistence、Persisted Session Data、Session Projection、System Prompt、Tools、Scope 和 FileSystem Provider。\n- Agent Preset Registry 依赖 Cordis Loader / Include；同时确保 Host 提供 dsh-agent-preset-registry 声明的其他 peer services（如 dsh-settings、dsh-tools、dsh-scope、dsh-session-projection）。\n- Cordis 版本必须满足 package.json 声明的 >=4.2.0-alpha.3 <5.0.0。
+- 如需 Session/Task 工具，Profile 还必须加载 Agent Registry、Agent Loop、Agent Default Model、Agent Preset Registry、Session Persistence、Persisted Session Data、Session Projection、System Prompt、Tools、Scope 和 FileSystem Provider。
+- Agent Preset Registry 依赖 Cordis Loader / Include；同时确保 Host 提供 dsh-agent-preset-registry 声明的其他 peer services（如 dsh-settings、dsh-tools、dsh-scope、dsh-session-projection）。
+- Cordis 版本必须满足 package.json 声明的 >=4.2.0-alpha.3 <5.0.0。
 - MCP 对外使用 HTTPS；内部 WebServer 可以由现有反向代理转发。
 
 插件不安装第二套 Storage backend，也不创建本地用户账号。
@@ -63,7 +65,9 @@ OAuth 授权页复用 Harness 当前登录身份，不会另外要求一套 MCP 
 | send_task_message | tasks:write |
 | cancel_task | tasks:cancel |
 
-审计记录由插件写入 Harness Storage Domain，保留最近 90 天且最多 100,000 条；不会保存任务 prompt、消息正文、文件内容或 OAuth 凭据。\n\n## 5. OAuth 端点
+审计记录由插件写入 Harness Storage Domain，保留最近 90 天且最多 100,000 条；不会保存任务 prompt、消息正文、文件内容或 OAuth 凭据。
+
+## 5. OAuth 端点
 
 - MCP resource：/mcp
 - Authorization Server Metadata：/.well-known/oauth-authorization-server
