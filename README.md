@@ -14,8 +14,8 @@
 - [x] 实现 Harness Session 创建/恢复及 Agent 异步任务编排代码（[#6](https://github.com/SINGING-AKIBA/dsh-harness-mcp/issues/6)）。
 - [x] 实现任务元数据持久化、requestId 幂等和重启中断恢复（[#7](https://github.com/SINGING-AKIBA/dsh-harness-mcp/issues/7)）。
 - [x] 实现有界任务日志、受控产物读取和持久化审计（[#8](https://github.com/SINGING-AKIBA/dsh-harness-mcp/issues/8)）。
-- [ ] 完成真实 Harness Agent Host 集成、安全边界和并发/恢复测试。
-- [ ] 完成真实部署、ChatGPT 网页 OAuth 连接及项目任务产品验收（[#9](https://github.com/SINGING-AKIBA/dsh-harness-mcp/issues/9)）。
+- [x] 增加真实 Cordis Host / Agent / Session 集成测试，覆盖真实 MCP 任务执行、日志、requestId 幂等、跨主体隔离、并发取消和重启中断恢复。
+- [ ] 完成生产 Harness Profile 部署验证、完整安全/产物测试，以及 ChatGPT 网页 OAuth 连接和真实项目任务产品验收（[#9](https://github.com/SINGING-AKIBA/dsh-harness-mcp/issues/9)）。
 
 当前开发 PR：[PR #10](https://github.com/SINGING-AKIBA/dsh-harness-mcp/pull/10)（Draft）。代码实现进度不代表产品验收完成。
 ## 架构原则
