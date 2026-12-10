@@ -57,6 +57,7 @@ describe('OAuth 2.1 authorization code + PKCE', () => {
       accessTokenTtlSeconds: 3600,
       refreshTokenTtlDays: 30,
       projectAllowlist: [{ id: 'project-test-0001', title: 'Test Project', path: host.storageRoot }],
+      projectAccess: [],
     })
   })
 
