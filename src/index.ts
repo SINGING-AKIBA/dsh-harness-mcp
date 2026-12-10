@@ -25,6 +25,7 @@ export const inject = ['webServer', 'connection', 'connection.authentication', '
  * route itself still uses Harness authenticated admission.
  */
 export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
+  const requestPeer = new AsyncLocalStorage<PeerScope | undefined>()
   let oauthService: OAuthService | undefined
   if (config.oauthEnabled) {
     const publicBaseUrl = normalizePublicBaseUrl(config.publicBaseUrl)
@@ -60,17 +61,16 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
         return
       }
 
-      const admission = ctx.connection.admit({
+      // /mcp is an OAuth resource, not a browser-cookie endpoint. Require a
+      // valid bearer grant even when another Harness provider could admit the
+      // same request through an authenticated browser cookie.
+      const bearerPeer = oauthService?.authenticate({
         headers: request.headers,
         method: request.method,
         url: request.url,
         socket: request.socket,
       })
-      if ('peer' in admission) {
-        await next()
-        return
-      }
-      if (admission.rejection === 401) {
+      if (bearerPeer === undefined) {
         response.writeHead(401, {
           'www-authenticate': 'Bearer resource_metadata="' + resourceMetadataUrl + '", scope="mcp:health"',
           'cache-control': 'no-store',
@@ -78,8 +78,7 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
         response.end('Unauthorized')
         return
       }
-      response.writeHead(admission.rejection, { 'cache-control': 'no-store' })
-      response.end()
+      await requestPeer.run(bearerPeer, next)
     })
 
     for (const route of createOAuthRoutes(ctx, oauthService)) {
@@ -87,7 +86,6 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
     }
   }
 
-  const requestPeer = new AsyncLocalStorage<PeerScope | undefined>()
   const mcpHandler = createMcpHandler(() => createMcpServer({
     authEnabled: config.oauthEnabled,
     getPeer: () => requestPeer.getStore(),
@@ -102,7 +100,8 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
       path: '/mcp',
       auth: config.oauthEnabled ? 'required' : 'anonymous',
       handler: async (req, res, peer) => {
-        if (config.oauthEnabled && peer === undefined) {
+        const admittedPeer = config.oauthEnabled ? requestPeer.getStore() : peer
+        if (config.oauthEnabled && admittedPeer === undefined) {
           const metadataUrl = normalizePublicBaseUrl(config.publicBaseUrl) + '/.well-known/oauth-protected-resource/mcp'
           res.writeHead(401, {
             'www-authenticate': 'Bearer resource_metadata="' + metadataUrl + '", scope="mcp:health"',
@@ -112,7 +111,7 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
           return
         }
         try {
-          await requestPeer.run(peer, () => handle(req as NodeIncomingMessageLike, res))
+          await requestPeer.run(admittedPeer, () => handle(req as NodeIncomingMessageLike, res))
         } catch (error) {
           ctx.logger.warn(new Error('harness-mcp: MCP request failed', { cause: error }))
           if (res.headersSent) {

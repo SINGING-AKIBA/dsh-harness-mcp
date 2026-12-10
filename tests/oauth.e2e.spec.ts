@@ -21,7 +21,7 @@ async function postForm(origin: string, path: string, values: Record<string, str
   })
 }
 
-async function connectWithToken(origin: string, accessToken: string): Promise<Client> {
+async function connectWithToken(origin: string, accessToken: string, browserLogin = false): Promise<Client> {
   const client = new Client(
     { name: 'dsh-harness-mcp-oauth-test', version: '0.0.0' },
     { capabilities: {} },
@@ -30,6 +30,7 @@ async function connectWithToken(origin: string, accessToken: string): Promise<Cl
     fetch: (input, init) => {
       const headers = new Headers(init?.headers)
       headers.set('authorization', 'Bearer ' + accessToken)
+      if (browserLogin) headers.set('x-test-login', 'allow')
       return fetch(input, { ...init, headers })
     },
   })
@@ -84,6 +85,12 @@ describe('OAuth 2.1 authorization code + PKCE', () => {
     const challenge = await fetch(host.origin + '/mcp', { headers: { accept: 'text/event-stream' } })
     expect(challenge.status).toBe(401)
     expect(challenge.headers.get('www-authenticate')).toContain('resource_metadata=')
+
+    // A valid Harness browser cookie must not substitute for the MCP OAuth grant.
+    const browserOnly = await fetch(host.origin + '/mcp', {
+      headers: { accept: 'text/event-stream', 'x-test-login': 'allow' },
+    })
+    expect(browserOnly.status).toBe(401)
   })
 
   it('registers a public client, completes PKCE, and calls real MCP tools', async () => {
@@ -168,6 +175,15 @@ describe('OAuth 2.1 authorization code + PKCE', () => {
       expect(health.structuredContent).toMatchObject({ status: 'ok', service: 'dsh-harness-mcp' })
     } finally {
       await mcpClient.close()
+    }
+
+    // When both browser authentication and a bearer token are present, the
+    // request remains bound to the OAuth grant Peer rather than the cookie Peer.
+    const mixedClient = await connectWithToken(host.origin, accessToken, true)
+    try {
+      expect((await mixedClient.listTools()).tools.map(tool => tool.name)).toEqual(['health', 'get_profile'])
+    } finally {
+      await mixedClient.close()
     }
   })
 

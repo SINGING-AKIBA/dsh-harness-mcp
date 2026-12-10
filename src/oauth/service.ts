@@ -474,8 +474,7 @@ export class OAuthService {
 
   hasScope(peer: PeerScope, scope: string): boolean {
     const grant = this.grantsByPeer.get(peer.id)
-    if (grant !== undefined) return grant.scopes.includes(scope)
-    return peer.principal.kind === 'owner'
+    return grant !== undefined && grant.scopes.includes(scope)
   }
 
   getProfile(peer: PeerScope): { profileId: string; principalKind: string } {
