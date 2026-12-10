@@ -392,6 +392,69 @@ export function createMcpServer(options: McpServerOptions): McpServer {
       },
     )
 
+
+    server.registerTool(
+      'list_task_artifacts',
+      {
+        title: 'List Harness task artifacts',
+        description: 'List files explicitly presented by the task Agent. Only files inside the authorized project root are indexed; host paths are never returned.',
+        inputSchema: z.object({ taskId: z.string().uuid() }),
+        outputSchema: z.object({
+          artifacts: z.array(z.object({
+            artifactId: z.string().uuid(),
+            name: z.string(),
+            description: z.string().optional(),
+            bytes: z.number().int().nonnegative().optional(),
+            sourceSeq: z.number().int().nonnegative(),
+          })),
+        }),
+        annotations: readOnlyAnnotations,
+        _meta: { securitySchemes: [{ type: 'oauth2', scopes: ['artifacts:read'] }] },
+      },
+      async ({ taskId }) => {
+        const peer = options.getPeer()
+        if (peer === undefined || !options.hasScope(peer, 'artifacts:read')) return insufficientScope()
+        try {
+          const result = { artifacts: await options.tasks!.getTaskArtifacts(peer, taskId) }
+          return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }
+        } catch (error) {
+          return taskError(error)
+        }
+      },
+    )
+
+    server.registerTool(
+      'get_artifact',
+      {
+        title: 'Read a Harness task artifact',
+        description: 'Read one explicitly presented task file, after revalidating its canonical target remains inside the authorized project. Text is credential-redacted; binary output is base64 and capped at 512 KiB.',
+        inputSchema: z.object({ artifactId: z.string().uuid() }),
+        outputSchema: z.object({
+          artifactId: z.string().uuid(),
+          name: z.string(),
+          description: z.string().optional(),
+          bytes: z.number().int().nonnegative(),
+          sourceSeq: z.number().int().nonnegative(),
+          mediaType: z.string(),
+          contentType: z.enum(['text', 'base64']),
+          contentText: z.string().optional(),
+          contentBase64: z.string().optional(),
+        }),
+        annotations: readOnlyAnnotations,
+        _meta: { securitySchemes: [{ type: 'oauth2', scopes: ['artifacts:read'] }] },
+      },
+      async ({ artifactId }) => {
+        const peer = options.getPeer()
+        if (peer === undefined || !options.hasScope(peer, 'artifacts:read')) return insufficientScope()
+        try {
+          const result = await options.tasks!.getArtifact(peer, artifactId)
+          return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }
+        } catch (error) {
+          return taskError(error)
+        }
+      },
+    )
+
     server.registerTool(
       'send_task_message',
       {
