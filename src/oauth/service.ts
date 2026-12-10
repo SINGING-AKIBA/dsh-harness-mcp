@@ -210,6 +210,8 @@ export class OAuthService {
       }
     }
 
+    const grantTypes = requestedGrantTypes as Array<'authorization_code' | 'refresh_token'>
+    const responseTypes = requestedResponseTypes as Array<'code'>
     const clientName = typeof input.client_name === 'string' && input.client_name.trim() !== ''
       ? input.client_name.trim().slice(0, 120)
       : 'MCP client'
@@ -218,6 +220,8 @@ export class OAuthService {
       clientId,
       clientName,
       redirectUris,
+      grantTypes,
+      responseTypes,
       defaultScopes,
       createdAt: Date.now(),
     }
@@ -227,8 +231,8 @@ export class OAuthService {
       client_id_issued_at: Math.floor(record.createdAt / 1000),
       client_name: clientName,
       redirect_uris: redirectUris,
-      grant_types: requestedGrantTypes,
-      response_types: requestedResponseTypes,
+      grant_types: grantTypes,
+      response_types: responseTypes,
       token_endpoint_auth_method: 'none',
       scope: defaultScopes.join(' '),
     }
@@ -263,6 +267,9 @@ export class OAuthService {
       throw new OAuthError('invalid_scope', 400, error instanceof Error ? error.message : String(error))
     }
     if (scopes.length === 0) scopes = ['mcp:health']
+    if (scopes.includes('offline_access') && !client.grantTypes.includes('refresh_token')) {
+      throw new OAuthError('invalid_scope', 400, 'client did not register the refresh_token grant type')
+    }
 
     const consentId = randomUUID()
     const consent: OAuthConsentRecord = {
@@ -338,7 +345,9 @@ export class OAuthService {
         throw new OAuthError('invalid_grant', 400, 'authorization code is invalid, expired, or does not match PKCE')
       }
       const client = this.clients.get(input.clientId)
-      if (client === undefined) throw new OAuthError('invalid_client', 400, 'unknown client_id')
+      if (client === undefined || !client.grantTypes.includes('authorization_code')) {
+        throw new OAuthError('invalid_client', 400, 'client is not registered for authorization_code')
+      }
 
       // Consume before issuing a token: a crash can require re-authorization,
       // but can never make one authorization code reusable.
@@ -359,7 +368,7 @@ export class OAuthService {
       || current.refreshTokenExpiresAt === undefined
       || current.refreshTokenExpiresAt <= Date.now()
       || current.resource !== this.resourceUrl
-      || this.clients.get(input.clientId) === undefined
+      || this.clients.get(input.clientId)?.grantTypes.includes('refresh_token') !== true
       || !current.scopes.includes('offline_access')) {
       throw new OAuthError('invalid_grant', 400, 'refresh token is invalid or expired')
     }
@@ -388,9 +397,13 @@ export class OAuthService {
   }
 
   private async issueGrant(code: OAuthCodeRecord, clientId: string): Promise<TokenResponse> {
+    const client = this.clients.get(clientId)
+    if (client === undefined) throw new OAuthError('invalid_client', 400, 'unknown client_id')
     const now = Date.now()
     const accessToken = randomOpaqueToken()
-    const refreshToken = code.scopes.includes('offline_access') ? randomOpaqueToken() : undefined
+    const refreshToken = client.grantTypes.includes('refresh_token') && code.scopes.includes('offline_access')
+      ? randomOpaqueToken()
+      : undefined
     const grant: OAuthGrantRecord = {
       grantId: randomUUID(),
       clientId,
