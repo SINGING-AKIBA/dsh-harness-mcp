@@ -265,7 +265,8 @@ describe('real Harness Agent task orchestration', () => {
           { path: await realpath(safePath), description: 'Safe result' },
           { path: symlinkPath, description: 'Symlink escape' },
           { path: outsidePath, description: 'Outside project' },
-        ], } as never)
+        ],
+      } as never)
 
       const artifacts = await tasks.getTaskArtifacts(peer, started.taskId)
       expect(artifacts).toHaveLength(1)
