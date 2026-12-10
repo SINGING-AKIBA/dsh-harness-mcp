@@ -1,26 +1,25 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { Context } from '@deepseek-ai/cordis'
-import WebServer from '@deepseek-ai/dsh-host-webserver'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import HarnessMcp from '../src/index.js'
+import { createTestHost, type TestHost } from './support.js'
 
 describe('remote MCP Streamable HTTP endpoint', () => {
-  const ctx = new Context()
-  const client = new Client(
-    { name: 'dsh-harness-mcp-test', version: '0.0.0' },
-    { capabilities: {} },
-  )
+  let host: TestHost
+  let client: Client
 
   beforeAll(async () => {
-    await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 })
-    await ctx.plugin(HarnessMcp)
-    const transport = new StreamableHTTPClientTransport(new URL(ctx.webServer.getOrigin() + '/mcp'))
-    await client.connect(transport)
+    host = await createTestHost()
+    await host.ctx.plugin(HarnessMcp)
+    client = new Client(
+      { name: 'dsh-harness-mcp-test', version: '0.0.0' },
+      { capabilities: {} },
+    )
+    await client.connect(new StreamableHTTPClientTransport(new URL(host.origin + '/mcp')))
   })
 
   afterAll(async () => {
     await client.close()
-    await ctx.fiber.dispose()
+    await host.dispose()
   })
 
   it('discovers the bootstrap tool over the real MCP protocol', async () => {
