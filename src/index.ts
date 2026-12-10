@@ -93,7 +93,7 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
     getPeer: () => requestPeer.getStore(),
     hasScope: (peer, scope) => oauthService?.hasScope(peer, scope) ?? false,
     getProfile: peer => oauthService?.getProfile(peer) ?? null,
-    projects: projectService,
+    ...(projectService === undefined ? {} : { projects: projectService }),
   }))
   const handle = toNodeHandler(mcpHandler)
 
