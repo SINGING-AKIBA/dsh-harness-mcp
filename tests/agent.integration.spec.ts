@@ -187,6 +187,7 @@ describe('real Harness Agent task orchestration', () => {
       await rm(projectRoot, { recursive: true, force: true })
     }
 
+  })
 
   it('cancels a running Agent task and waits for the confirmed cancelled terminal state', async () => {
     const host = await createTestHost()
@@ -292,7 +293,5 @@ describe('real Harness Agent task orchestration', () => {
       await host.dispose()
       await rm(projectRoot, { recursive: true, force: true })
     }
-  })
-
   })
 })
