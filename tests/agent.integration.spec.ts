@@ -258,15 +258,16 @@ describe('real Harness Agent task orchestration', () => {
       const started = await tasks.startTask(peer, projectId, session.sessionId, 'Complete the artifact integration task.', randomUUID())
       await agent!.whenIdle()
 
-      agent!.session.append('deliverables/presented' as never, {
+      const appendSessionEvent = agent!.session.append as unknown as (type: string, data: unknown) => void
+      appendSessionEvent('deliverables/presented', {
         turn: 1,
-        callId: 'artifact-present-test' as never,
+        callId: 'artifact-present-test',
         files: [
           { path: await realpath(safePath), description: 'Safe result' },
           { path: symlinkPath, description: 'Symlink escape' },
           { path: outsidePath, description: 'Outside project' },
         ],
-      } as never)
+      })
 
       const artifacts = await tasks.getTaskArtifacts(peer, started.taskId)
       expect(artifacts).toHaveLength(1)
