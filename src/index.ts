@@ -1,51 +1,135 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-client-connection'
+import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
+import type {} from '@deepseek-ai/dsh-storage-domain'
+import type {} from '@deepseek-ai/dsh-typert-protocol'
 import { toNodeHandler, type NodeIncomingMessageLike } from '@modelcontextprotocol/node'
 import { createMcpHandler } from '@modelcontextprotocol/server'
+import { Config, type Config as PluginConfig } from './config.js'
+import { createOAuthRoutes } from './oauth/http.js'
+import { OAuthService } from './oauth/service.js'
+import { normalizePublicBaseUrl } from './oauth/utils.js'
 import { createMcpServer } from './server.js'
 
+export { Config }
 export const name = 'harness-mcp'
-export const inject = ['webServer']
+export const inject = ['webServer', 'connection', 'connection.authentication', 'storageDomain']
 
 /**
  * Mount the remote MCP endpoint on the existing Harness WebServer.
  *
- * The route is anonymous at the WebServer layer so MCP initialization and
- * OAuth discovery/challenges can reach the plugin. Sensitive tools must add
- * their own OAuth resource-server checks before they are registered.
+ * When OAuth is enabled, the OAuth token provider creates Harness Peers from
+ * the Principal captured during the authenticated authorization flow. The
+ * route itself still uses Harness authenticated admission.
  */
-export function apply(ctx: Context): void {
-  const mcpHandler = createMcpHandler(() => createMcpServer())
+export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
+  let oauthService: OAuthService | undefined
+  if (config.oauthEnabled) {
+    const publicBaseUrl = normalizePublicBaseUrl(config.publicBaseUrl)
+    oauthService = await OAuthService.open(ctx, {
+      publicBaseUrl,
+      accessTokenTtlSeconds: config.accessTokenTtlSeconds,
+      refreshTokenTtlDays: config.refreshTokenTtlDays,
+    })
+
+    // Registration is scoped to this plugin and is automatically withdrawn on unload.
+    ctx.connection.authentication.register({
+      authenticate: request => oauthService?.authenticate(request),
+    })
+
+    ctx.effect(() => {
+      return async () => {
+        await oauthService?.dispose()
+      }
+    }, 'harness-mcp: OAuth storage')
+
+    const resourceMetadataUrl = publicBaseUrl + '/.well-known/oauth-protected-resource/mcp'
+    ctx.on('webserver/request', async (request, response, next) => {
+      let pathname: string
+      try {
+        pathname = new URL(request.url ?? '/', publicBaseUrl).pathname
+      } catch {
+        response.writeHead(400, { 'cache-control': 'no-store' })
+        response.end('Bad Request')
+        return
+      }
+      if (pathname !== '/mcp') {
+        await next()
+        return
+      }
+
+      const admission = ctx.connection.admit({
+        headers: request.headers,
+        method: request.method,
+        url: request.url,
+        socket: request.socket,
+      })
+      if ('peer' in admission) {
+        await next()
+        return
+      }
+      if (admission.rejection === 401) {
+        response.writeHead(401, {
+          'www-authenticate': 'Bearer resource_metadata="' + resourceMetadataUrl + '", scope="mcp:health"',
+          'cache-control': 'no-store',
+        })
+        response.end('Unauthorized')
+        return
+      }
+      response.writeHead(admission.rejection, { 'cache-control': 'no-store' })
+      response.end()
+    })
+
+    for (const route of createOAuthRoutes(ctx, oauthService)) {
+      ctx.effect(() => ctx.webServer.register(route), 'harness-mcp: ' + route.path)
+    }
+  }
+
+  const requestPeer = new AsyncLocalStorage<PeerScope | undefined>()
+  const mcpHandler = createMcpHandler(() => createMcpServer({
+    authEnabled: config.oauthEnabled,
+    getPeer: () => requestPeer.getStore(),
+    hasScope: (peer, scope) => oauthService?.hasScope(peer, scope) ?? false,
+    getProfile: peer => oauthService?.getProfile(peer) ?? null,
+  }))
   const handle = toNodeHandler(mcpHandler)
 
-  const disposeRoute = ctx.webServer.register({
-    kind: 'exact',
-    path: '/mcp',
-    auth: 'anonymous',
-    handler: async (req, res) => {
-      try {
-        await handle(req as NodeIncomingMessageLike, res)
-      } catch (error) {
-        ctx.logger.warn(new Error('harness-mcp: MCP request failed', { cause: error }))
-        if (res.headersSent) {
-          res.destroy()
+  ctx.effect(() => {
+    const disposeRoute = ctx.webServer.register({
+      kind: 'exact',
+      path: '/mcp',
+      auth: config.oauthEnabled ? 'required' : 'anonymous',
+      handler: async (req, res, peer) => {
+        if (config.oauthEnabled && peer === undefined) {
+          const metadataUrl = normalizePublicBaseUrl(config.publicBaseUrl) + '/.well-known/oauth-protected-resource/mcp'
+          res.writeHead(401, {
+            'www-authenticate': 'Bearer resource_metadata="' + metadataUrl + '", scope="mcp:health"',
+            'cache-control': 'no-store',
+          })
+          res.end('Unauthorized')
           return
         }
-        res.writeHead(500, { 'cache-control': 'no-store' })
-        res.end('MCP request failed')
-      }
-    },
-  })
-
-  ctx.effect(() => {
-    return () => {
+        try {
+          await requestPeer.run(peer, () => handle(req as NodeIncomingMessageLike, res))
+        } catch (error) {
+          ctx.logger.warn(new Error('harness-mcp: MCP request failed', { cause: error }))
+          if (res.headersSent) {
+            res.destroy()
+            return
+          }
+          res.writeHead(500, { 'cache-control': 'no-store' })
+          res.end('MCP request failed')
+        }
+      },
+    })
+    return async () => {
       disposeRoute()
-      void mcpHandler.close().catch((error: unknown) => {
-        ctx.logger.warn(new Error('harness-mcp: MCP handler cleanup failed', { cause: error }))
-      })
+      await mcpHandler.close()
     }
   }, 'harness-mcp: route')
 }
 
-const plugin = { name, inject, apply }
+const plugin = { name, inject, Config, apply }
 export default plugin
