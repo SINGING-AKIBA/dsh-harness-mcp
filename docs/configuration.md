@@ -9,6 +9,7 @@
 - 如需 Session/Task 工具，Profile 还必须加载 Agent Registry、Agent Loop、Agent Default Model、Agent Preset Registry、Session Persistence、Persisted Session Data、Session Projection、System Prompt、Tools、Scope 和 FileSystem Provider。
 - Agent Preset Registry 依赖 Cordis Loader / Include；同时确保 Host 提供 dsh-agent-preset-registry 声明的其他 peer services（如 dsh-settings、dsh-tools、dsh-scope、dsh-session-projection）。
 - Cordis 版本必须满足 package.json 声明的 >=4.2.0-alpha.3 <5.0.0。
+- 如需让 Agent 生成可读取的交付产物，Agent Preset 还应启用 Harness `dsh-tool-present` 工具；MCP 只读取其 `deliverables/presented` 事件，不会自行猜测或扫描项目文件。
 - MCP 对外使用 HTTPS；内部 WebServer 可以由现有反向代理转发。
 
 插件不安装第二套 Storage backend，也不创建本地用户账号。
