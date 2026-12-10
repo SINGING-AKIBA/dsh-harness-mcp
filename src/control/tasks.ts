@@ -84,7 +84,7 @@ const taskDomainSpec = defineDomain({
     tasks: domainTable<string, TaskRecord>(taskRecordSchema),
     sessions: domainTable<string, SessionAccessRecord>(sessionAccessSchema),
     artifacts: domainTable<string, ArtifactRecord>(artifactRecordSchema),
-    artifactIndex: domainTable<string, string>(z.string().uuid()),
+    artifact_index: domainTable<string, string>(z.string().uuid()),
   },
 })
 
@@ -321,7 +321,7 @@ export class TaskService {
   private taskTable?: KvTable<string, TaskRecord>
   private sessionTable?: KvTable<string, SessionAccessRecord>
   private artifactTable?: KvTable<string, ArtifactRecord>
-  private artifactIndexTable?: KvTable<string, string>
+  private artifact_indexTable?: KvTable<string, string>
   private readonly handles = new Map<string, AgentHandle>()
   private readonly watchGeneration = new Map<string, number>()
   private readonly sessionQueues = new Map<string, Promise<void>>()
@@ -347,9 +347,9 @@ export class TaskService {
     return this.artifactTable
   }
 
-  private get artifactIndex(): KvTable<string, string> {
-    if (this.artifactIndexTable === undefined) throw new Error('artifact index storage is not initialized')
-    return this.artifactIndexTable
+  private get artifact_index(): KvTable<string, string> {
+    if (this.artifact_indexTable === undefined) throw new Error('artifact index storage is not initialized')
+    return this.artifact_indexTable
   }
 
   /** Open durable task metadata and fail closed on tasks that crossed a process boundary unsettled. */
@@ -358,7 +358,7 @@ export class TaskService {
     this.taskTable = this.domain.table('tasks')
     this.sessionTable = this.domain.table('sessions')
     this.artifactTable = this.domain.table('artifacts')
-    this.artifactIndexTable = this.domain.table('artifactIndex')
+    this.artifact_indexTable = this.domain.table('artifact_index')
     for (const [taskId, record] of [...this.table.entries()]) {
       if (!isActive(record.status)) continue
       const now = new Date().toISOString()
@@ -717,7 +717,7 @@ export class TaskService {
           if (target === undefined) continue
 
           const sourceKey = task.sessionId + ':' + Number(event.seq) + ':' + fileIndex
-          let artifactId = this.artifactIndex.get(sourceKey)
+          let artifactId = this.artifact_index.get(sourceKey)
           if (artifactId === undefined || this.artifacts.get(artifactId) === undefined) {
             artifactId = randomUUID()
             const name = basename(path.replace(/\\\\/gu, '/')) || 'artifact'
@@ -737,7 +737,7 @@ export class TaskService {
               createdAt: new Date().toISOString(),
             }
             await this.artifacts.put(artifactId, record)
-            await this.artifactIndex.put(sourceKey, artifactId)
+            await this.artifact_index.put(sourceKey, artifactId)
           }
           const stored = this.artifacts.get(artifactId)
           if (stored !== undefined) {
