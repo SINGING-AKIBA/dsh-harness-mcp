@@ -12,6 +12,7 @@ export const SUPPORTED_SCOPES = [
   'tasks:execute',
   'tasks:write',
   'tasks:cancel',
+  'artifacts:read',
   'offline_access',
 ] as const
 

@@ -73,6 +73,7 @@ const artifactRecordSchema = z.object({
   name: z.string().min(1).max(255),
   description: z.string().max(1000).optional(),
   bytes: z.number().int().nonnegative().optional(),
+  version: z.string().min(1).max(256),
   createdAt: z.string(),
 })
 type ArtifactRecord = z.infer<typeof artifactRecordSchema>
@@ -720,7 +721,7 @@ export class TaskService {
           let artifactId = this.artifact_index.get(sourceKey)
           if (artifactId === undefined || this.artifacts.get(artifactId) === undefined) {
             artifactId = randomUUID()
-            const name = basename(path.replace(/\\\\/gu, '/')) || 'artifact'
+            const name = path.split(/[\\/]/u).pop() || 'artifact'
             const description = (file as { description?: unknown }).description
             const record: ArtifactRecord = {
               artifactId,
@@ -734,6 +735,7 @@ export class TaskService {
               name: name.slice(0, 255),
               ...(typeof description === 'string' ? { description: description.slice(0, 1000) } : {}),
               ...(target.info.size === undefined ? {} : { bytes: target.info.size }),
+              version: String(target.info.version),
               createdAt: new Date().toISOString(),
             }
             await this.artifacts.put(artifactId, record)
@@ -794,6 +796,9 @@ export class TaskService {
     }
     const resolved = await this.resolveArtifactTarget(project, record.path)
     if (resolved === undefined) throw new TaskServiceError('artifact_file_missing_or_outside_project')
+    if (String(resolved.info.version) !== record.version) {
+      throw new TaskServiceError('artifact_changed_since_presentation')
+    }
     if (resolved.info.size !== undefined && resolved.info.size > MAX_ARTIFACT_BYTES) {
       throw new TaskServiceError('artifact_too_large')
     }
