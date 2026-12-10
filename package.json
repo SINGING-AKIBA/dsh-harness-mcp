@@ -101,9 +101,6 @@
     "@deepseek-ai/dsh-scope": "0.2.3-alpha.4",
     "@deepseek-ai/cordis-plugin-loader": "1.2.0-alpha.3",
     "@deepseek-ai/cordis-plugin-include": "1.2.0-alpha.3",
-    "@deepseek-ai/dsh-typert-registry": "0.2.3-alpha.4",
-    "@deepseek-ai/dsh-api-remote-access": "0.2.3-alpha.4",
-    "@deepseek-ai/dsh-api-gateway": "0.2.3-alpha.4",
     "@deepseek-ai/dsh-settings": "0.2.3-alpha.4"
   },
   "scripts": {
