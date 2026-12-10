@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import AgentDefaultModel from '@deepseek-ai/dsh-agent-default-model'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import AgentPreset from '@deepseek-ai/dsh-agent-preset'
@@ -75,6 +76,7 @@ describe('OAuth 2.1 authorization code + PKCE', () => {
     host = await createTestHost()
     await mountAgentLoopTestDependencies(host.ctx)
     await host.ctx.plugin(SessionPersistenceJsonl, { root: join(host.storageRoot, 'sessions') })
+    await host.ctx.plugin(Loader)
     await host.ctx.plugin(AgentPresetRegistry, { default: 'standard' })
     await host.ctx.plugin(AgentPreset, { id: 'standard', plugins: [] })
     await host.ctx.plugin(AgentDefaultModel, { provider: 'mock', model: 'mock' })
