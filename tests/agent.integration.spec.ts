@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { describe, expect, it } from 'vitest'
 import AgentDefaultModel from '@deepseek-ai/dsh-agent-default-model'
+import FsLocal from '@deepseek-ai/dsh-fs-local'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import TypertGatewayService from '@deepseek-ai/dsh-api-gateway'
 import RemoteAccessService from '@deepseek-ai/dsh-api-remote-access'
@@ -18,7 +19,8 @@ import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import * as SessionPersistenceJsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { ProjectService } from '../src/control/projects.js'
-import { TaskService } from '../src/control/tasks.js'
+import { TaskDomain, TaskService, type TaskRecord } from '../src/control/tasks.js'
+import { principalProfileId } from '../src/oauth/utils.js'
 import { AuditService } from '../src/audit.js'
 import { createTestHost } from './support.js'
 
@@ -35,6 +37,46 @@ class FixedTextAdapter extends LlmAdapter {
     yield { type: 'block-end', index: 0, block: { type: 'text', text } }
     yield { type: 'finish', reason: { kind: 'stop' } }
   }
+}
+
+
+class BlockingTextAdapter extends LlmAdapter {
+  private markStarted!: () => void
+  readonly started = new Promise<void>(resolve => {
+    this.markStarted = resolve
+  })
+
+  override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    this.markStarted()
+    await new Promise<void>((resolve, reject) => {
+      const signal = options.signal
+      if (signal === undefined) {
+        reject(new Error('test_adapter_missing_abort_signal'))
+        return
+      }
+      const abort = () => reject(Object.assign(new Error('test adapter aborted'), { name: 'AbortError' }))
+      if (signal.aborted) abort()
+      else signal.addEventListener('abort', abort, { once: true })
+    })
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+}
+
+async function mountAgentRuntime(host: Awaited<ReturnType<typeof createTestHost>>, adapter: LlmAdapter): Promise<() => void> {
+  const ctx = host.ctx
+  await mountAgentLoopTestDependencies(ctx)
+  await ctx.plugin(SessionPersistenceJsonl, { root: join(host.storageRoot, 'sessions') })
+  await ctx.plugin(Loader)
+  await ctx.plugin(TypertRegistry)
+  await ctx.plugin(RemoteAccessService)
+  await ctx.plugin(TypertGatewayService)
+  await ctx.plugin(AgentPresetRegistry, { default: 'standard' })
+  await ctx.plugin(AgentPreset, { id: 'standard', plugins: [] })
+  await ctx.plugin(AgentDefaultModel, { provider: 'mock', model: 'mock' })
+  const unregister = ctx.llm.registerAdapter(['mock'], adapter)
+  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(FsLocal)
+  return unregister
 }
 
 describe('real Harness Agent task orchestration', () => {
@@ -133,5 +175,110 @@ describe('real Harness Agent task orchestration', () => {
       await host.dispose()
       await rm(projectRoot, { recursive: true, force: true })
     }
+
+
+  it('cancels a running Agent task and waits for the confirmed cancelled terminal state', async () => {
+    const host = await createTestHost()
+    const projectRoot = await mkdtemp(join(tmpdir(), 'dsh-mcp-cancel-project-'))
+    const adapter = new BlockingTextAdapter()
+    let tasks: TaskService | undefined
+    let unregisterAdapter: (() => void) | undefined
+    try {
+      unregisterAdapter = await mountAgentRuntime(host, adapter)
+      const peer = {
+        id: 'mcp-agent-cancel-peer',
+        principal: { kind: 'owner' },
+      } as unknown as PeerScope
+      const projectId = 'project-cancel-test-0001'
+      const projects = new ProjectService(host.ctx, {
+        projectAllowlist: [{ id: projectId, title: 'Cancel Integration Project', path: projectRoot }],
+        projectAccess: [],
+      })
+      tasks = new TaskService(host.ctx, projects)
+      await tasks.initialize()
+      const session = await tasks.createSession(peer, projectId, 'standard')
+      const started = await tasks.startTask(peer, projectId, session.sessionId, 'Wait until this task is cancelled.', randomUUID())
+      await adapter.started
+
+      const cancelled = await tasks.cancelTask(peer, started.taskId)
+      expect(cancelled.status).toBe('cancelled')
+      expect(cancelled.terminalReason).toBe('user')
+      expect((await tasks.getTaskStatus(peer, started.taskId)).status).toBe('cancelled')
+    } finally {
+      unregisterAdapter?.()
+      await tasks?.dispose()
+      await host.dispose()
+      await rm(projectRoot, { recursive: true, force: true })
+    }
+  }, 15_000)
+
+  it('marks persisted unsettled tasks interrupted on restart without replaying them', async () => {
+    const host = await createTestHost()
+    const projectRoot = await mkdtemp(join(tmpdir(), 'dsh-mcp-recovery-project-'))
+    const adapter = new FixedTextAdapter([])
+    let tasks: TaskService | undefined
+    let unregisterAdapter: (() => void) | undefined
+    try {
+      unregisterAdapter = await mountAgentRuntime(host, adapter)
+      const peer = {
+        id: 'mcp-agent-recovery-peer',
+        principal: { kind: 'owner' },
+      } as unknown as PeerScope
+      const projectId = 'project-recovery-test-0001'
+      const projects = new ProjectService(host.ctx, {
+        projectAllowlist: [{ id: projectId, title: 'Recovery Integration Project', path: projectRoot }],
+        projectAccess: [],
+      })
+      tasks = new TaskService(host.ctx, projects)
+      await tasks.initialize()
+      const session = await tasks.createSession(peer, projectId, 'standard')
+      await tasks.dispose()
+      tasks = undefined
+
+      const taskId = randomUUID()
+      const now = new Date().toISOString()
+      const record: TaskRecord = {
+        taskId,
+        principalId: principalProfileId(peer.principal),
+        projectId,
+        sessionId: session.sessionId,
+        agentPreset: 'standard',
+        status: 'running',
+        createdAt: now,
+        updatedAt: now,
+        startedAt: now,
+        startSeq: 0,
+        lastObservedSeq: 0,
+        requestId: randomUUID(),
+        requestFingerprint: 'a'.repeat(64),
+      }
+      const domain = await host.ctx.storageDomain.open(TaskDomain)
+      await domain.table('tasks').put(taskId, record)
+      await domain.close()
+
+      tasks = new TaskService(host.ctx, projects)
+      await tasks.initialize()
+      const recovered = await tasks.getTaskStatus(peer, taskId)
+      expect(recovered).toMatchObject({
+        taskId,
+        status: 'interrupted',
+        terminalReason: 'host_restarted_with_unsettled_task',
+      })
+      expect(host.ctx.agents.get(SessionId(session.sessionId))).toBeUndefined()
+      await expect(tasks.startTask(
+        peer,
+        projectId,
+        session.sessionId,
+        'Do not replay the unresolved task.',
+        randomUUID(),
+      )).rejects.toMatchObject({ code: 'session_has_unresolved_task_create_new_session' })
+    } finally {
+      unregisterAdapter?.()
+      await tasks?.dispose()
+      await host.dispose()
+      await rm(projectRoot, { recursive: true, force: true })
+    }
+  })
+
   })
 })
