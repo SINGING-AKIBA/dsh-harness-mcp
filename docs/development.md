@@ -17,17 +17,18 @@
 
 从 Git URL 安装时，包的 prepare 会生成 lib/。Bundle 通过 package.json 的 dsh.bundle.patch 声明。
 
-## 本地 MCP 协议测试
+## 本地测试组成
 
-当前首个垂直切片需要一个真实 Harness WebServer：
+tests/support.ts 以真实公开插件组合测试宿主：
 
-1. 创建 Cordis Context。
-2. 加载 @deepseek-ai/dsh-host-webserver，监听 127.0.0.1 的随机端口。
-3. 加载本插件。
-4. 使用官方 @modelcontextprotocol/client 的 Streamable HTTP transport 连接 /mcp。
-5. 执行 tools/list 和 health。
+1. Storage + JSON backend + Storage Domain。
+2. Harness Connection / ConnectionAuthentication。
+3. Harness WebServer。
+4. 本插件。
 
-测试必须验证真实 MCP 协议往返，不以直接调用 handler 函数替代。
+mcp.e2e.spec.ts 使用官方 MCP Client 和 Streamable HTTP transport 验证 initialize、tools/list、tools/call。
+
+oauth.e2e.spec.ts 使用测试用 AuthenticationProvider 模拟已登录 Harness Peer，验证 DCR、授权同意、PKCE、token exchange、Bearer Peer admission、scope 检查、refresh rotation、revocation 和 OAuth metadata。这个测试不代替真实 DSH 浏览器登录或 ChatGPT 产品连接验收。
 
 ## 分支和提交
 
@@ -39,4 +40,4 @@
 
 ## 重要限制
 
-当前 health-only bootstrap 不包含 OAuth，也不允许访问项目或执行 Agent 任务。不要把本地协议测试通过描述成 ChatGPT 生产接入已完成。
+当前只提供 health 和 get_profile。项目授权、Session/Agent 执行、日志和产物尚未实现。不要把本地协议测试通过描述成 ChatGPT 生产远程控制已完成。

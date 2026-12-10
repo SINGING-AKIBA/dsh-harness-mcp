@@ -12,6 +12,8 @@ Before changing code, read these files in order:
 - Extend DeepSeek Harness through its published Cordis plugin surface and public services. Do not depend on private implementation modules.
 - Check the current upstream Harness package/API version before adding or changing an integration.
 - Do not copy dsh-superagent-prototype as production code. It is a research reference, not the runtime contract.
+- Reuse Harness ConnectionAuthentication and Peer for identity and request admission. Do not create a parallel user, login, or Peer system.
+- The OAuth bearer provider must be restricted to this plugin's /mcp resource; never let an MCP token authenticate unrelated Harness routes.
 - Keep Harness Session persistence as the only source of truth for conversation history. Persist only MCP task metadata separately.
 - Do not create a second Agent, Session, Workspace, shell, or sandbox runtime.
 - Do not accept arbitrary host paths, shell commands, permission-mode escalation, or caller-supplied principal IDs.

@@ -1,0 +1,73 @@
+# 配置与部署
+
+## 1. 前置条件
+
+- DeepSeek Harness 版本满足 package.json 的 engines.dsh。
+- 使用标准 Web Profile。
+- Profile 已加载 WebServer、client-connection、storage-json 和 storage-domain。
+- Harness 已配置一种浏览器身份认证 Provider，使登录后的浏览器请求能够解析为 Harness Peer。
+- MCP 对外使用 HTTPS；内部 WebServer 可以由现有反向代理转发。
+
+插件不安装第二套 Storage backend，也不创建本地用户账号。
+
+## 2. 启用 OAuth
+
+在目标 Profile 的插件配置中启用 OAuth：
+
+    - id: harness-mcp
+      name: '@sanchuang-dev/dsh-harness-mcp'
+      config:
+        oauthEnabled: true
+        publicBaseUrl: 'https://harness.example.com'
+        accessTokenTtlSeconds: 3600
+        refreshTokenTtlDays: 30
+
+publicBaseUrl 必须是对 ChatGPT 可访问的 HTTPS origin，不带路径、query 或 fragment。开发环境可以使用 localhost / 127.0.0.1 / ::1 的 HTTP origin。
+
+OAuth 默认关闭；没有 publicBaseUrl 时不要启用。
+
+## 3. Host Connection 信任配置
+
+在现有 client-connection 插件配置中，将公共 MCP 主机加入 trustedHosts。不要在 Profile 中重复添加第二个 client-connection 插件。
+
+示意：
+
+    trustedHosts:
+      - harness.example.com
+
+如果反向代理会转发 Origin，还应根据实际部署策略允许预期的客户端来源。保持其他未使用的主机和来源不在 allowlist 中。
+
+## 4. 浏览器授权
+
+OAuth 授权页复用 Harness 当前登录身份，不会另外要求一套 MCP 密码：
+
+1. 在同一个浏览器中打开 Harness 的签名 Web 入口并完成登录。
+2. 在 ChatGPT 中添加自定义 MCP Server，地址为 https://harness.example.com/mcp。
+3. ChatGPT 通过 OAuth metadata 发现 Authorization Server 和 Protected Resource。
+4. 浏览器打开授权页，检查客户端名称和请求 scope，确认授权。
+5. 授权完成后，ChatGPT 使用 Bearer access token 调用 MCP。
+
+当前可用工具及 scope：
+
+| 工具 | Scope |
+|---|---|
+| health | mcp:health |
+| get_profile | profile:read |
+
+## 5. OAuth 端点
+
+- MCP resource：/mcp
+- Authorization Server Metadata：/.well-known/oauth-authorization-server
+- Protected Resource Metadata：/.well-known/oauth-protected-resource/mcp
+- Dynamic Client Registration：/oauth/register
+- Authorization：/oauth/authorize
+- Token：/oauth/token
+- Revocation：/oauth/revoke
+
+## 6. 安全要求
+
+- 公网必须使用 TLS。
+- 不要把 access token、refresh token 或授权码写入日志、工单或配置文件。
+- 不要在 OAuth 完成前开放项目、Session、任务或文件工具。
+- 仅开放明确需要的 Host Connection trustedHosts。
+- 当前 OAuth E2E 使用测试身份 Provider；部署后还必须用真实 Harness 登录和 ChatGPT 完成产品验收。

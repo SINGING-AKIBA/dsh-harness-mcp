@@ -16,24 +16,34 @@ MCP 服务可以读取项目数据、创建 Agent 任务并触发工具执行，
 
 ## 2. OAuth 2.1
 
-ChatGPT 自定义 MCP 对受保护工具使用 OAuth 2.1。正式实现必须满足：
+当前实现：
 
-- MCP Protected Resource Metadata：/.well-known/oauth-protected-resource。
-- Authorization Server Metadata：/.well-known/oauth-authorization-server。
 - Authorization Code + PKCE，code_challenge_method=S256。
-- 校验 redirect_uri、state、code_verifier、resource 参数。
-- Access token 校验 issuer、audience/resource、exp/nbf 和 scope。
-- 支持 refresh token 轮换与撤销；避免只签发短时 access token 而导致连接静默失效。
-- 认证失败返回规范 WWW-Authenticate challenge，指向 protected-resource metadata。
-- 以 tool-level _meta.securitySchemes 声明 noauth / oauth2，但服务端每次调用仍须实际授权。
+- Dynamic Client Registration，仅接受 public client 和 token_endpoint_auth_method=none。
+- redirect_uri 精确匹配注册值；生产只允许 HTTPS，HTTP 仅允许 loopback。
+- Authorization code 5 分钟有效且只能兑换一次。
+- Access token 默认 1 小时；refresh token 默认 30 天并在每次刷新时轮换。
+- Access/refresh token 只保存 SHA-256 hash。
+- 支持 token revocation，并校验 client_id。
+- Resource Indicator 必须精确匹配本 MCP endpoint。
+- 提供 Authorization Server Metadata 和 RFC 9728 Protected Resource Metadata。
+- /mcp 未认证时返回带 resource_metadata 的 WWW-Authenticate challenge。
 
-首期可以先实现 DCR public client；在完整实现和验证前，不宣称支持 CIMD 或 private_key_jwt。不得将自定义 API Key 或静态 Bearer Token 当作 ChatGPT OAuth 的替代品。
+身份边界：
 
-身份源通过接口隔离。接入 CoreHub、外部 OIDC 或本地用户目录之前，必须确认其实际认证能力、用户唯一标识和生命周期。
+- 授权页复用 Harness ConnectionAuthentication 中已经登录的 Peer，不创建本地密码或平行账号。
+- OAuth grant 绑定该 Peer 的 Principal。
+- Bearer Provider 只对 /mcp 路径生效，不能用于其他 Harness WebServer 路由。
+- OAuth Peer 使用 interactions=none。
+- 工具执行仍需校验当前 Peer 和具体 scope；工具元数据不构成授权边界。
+
+当前 scope 仅开放 mcp:health、profile:read 和 offline_access。项目、Session、任务和产物权限尚未开放。
+
+OAuth 默认关闭。开启时必须设置 publicBaseUrl 为 HTTPS origin，并在 Host Connection trustedHosts 中允许该公共主机。不得将默认关闭的 health-only 模式误认为完整远程控制服务。
 
 ## 3. Scope 与资源授权
 
-建议 scopes：
+计划 scopes：
 
 - projects:read、projects:write
 - sessions:read、sessions:write
@@ -45,7 +55,7 @@ ChatGPT 自定义 MCP 对受保护工具使用 OAuth 2.1。正式实现必须满
 1. OAuth scope：主体是否具有调用此类工具的权限。
 2. Resource policy：主体是否有权访问指定 projectId / sessionId / taskId / artifactId。
 
-调用方不得通过参数指定 principalId、userId 或角色。服务端从已验证 token 中解析 principal。
+调用方不得通过参数指定 principalId、userId 或角色。服务端从已验证 Peer 的 Principal 中解析身份。
 
 ## 4. 文件系统边界
 
@@ -84,7 +94,7 @@ MCP 的工具注解只帮助 ChatGPT 识别操作性质，不构成权限边界�
 
 ## 8. 当前状态
 
-当前首个代码切片只暴露无敏感数据的 health 工具。它不是生产安全认证方案。OAuth middleware 完成前，不得在公网开放任何项目、Session、任务或文件能力。
+OAuth bootstrap 已有本地端到端测试，覆盖 DCR、PKCE、授权同意、MCP bearer admission、scope 检查、refresh rotation 和 revocation。真实 ChatGPT 产品连接与部署 Host 登录仍需单独验收。项目、Session、任务和文件能力在相应权限及资源隔离实现前不得注册。
 
 参考：
 

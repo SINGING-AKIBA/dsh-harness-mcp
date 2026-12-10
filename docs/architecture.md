@@ -9,13 +9,15 @@
         v
     DeepSeek Harness WebServer
         |
-        | exact route: /mcp
+        | exact route: /mcp (authenticated when OAuth is enabled)
         v
     dsh-harness-mcp (Cordis plugin)
         |
         +-- MCP protocol adapter
-        +-- OAuth resource-server middleware
-        +-- Principal / Scope authorization
+        +-- OAuth metadata / DCR / authorization / token / revoke routes
+        +-- OAuth resource-server token Provider
+        +-- Harness ConnectionAuthentication / Peer
+        +-- Scope authorization
         +-- Project access adapter
         |       |
         |       +-- ctx.workspaceRegistry
@@ -32,21 +34,55 @@ MCP 层只负责协议、身份、权限、参数校验、任务编排和结果�
 
 ## 2. Cordis 插件边界
 
-插件以可安装 DSH Bundle 发布，Bundle 的 cordis.patch.yml 只插入一个插件行。首期依赖宿主 Web Profile 已加载的 webServer。
+插件以可安装 DSH Bundle 发布，Bundle 的 cordis.patch.yml 只插入一个插件行。首期依赖宿主 Web Profile 已加载的 webServer、client-connection 和 storage-domain。
 
-插件通过 ctx.webServer.register({ kind: 'exact', path: '/mcp', ... }) 注册路由，不创建第二个 HTTP Listener。路由使用 auth: 'anonymous' 是为了让 MCP 初始化、OAuth discovery 和规范的授权挑战能够到达插件；真正的受保护工具必须由 MCP OAuth middleware 验证身份和 scope。
+插件通过 ctx.webServer.register({ kind: 'exact', path: '/mcp', ... }) 注册路由，不创建第二个 HTTP Listener。
 
-当前 bootstrap 版本只公开无敏感信息的 health 工具。OAuth 完成前，不注册项目、Session 或写操作工具。
+OAuth 开启时：
 
-## 3. MCP 传输
+- /mcp 使用 Harness authenticated admission。
+- OAuth metadata、DCR、authorize、token 和 revoke 路由使用 anonymous WebServer admission；authorize handler 另外要求现有 Harness 登录 Peer。
+- /mcp 未认证时由 webserver/request middleware 返回带 resource_metadata 的 WWW-Authenticate challenge。
+- OAuth Bearer Provider 通过 ctx.connection.authentication.register 注册，并且只识别 /mcp 路径，不能用于认证其他 Harness API。
+- Provider 从 OAuth grant 的 Principal 创建专用 Peer；MCP 工具通过 AsyncLocalStorage 读取当前 HTTP 请求的 Peer 并校验 scope。
+- OAuth Peer 的 interactions 为 none，避免远程 MCP 客户端自动接管 Harness 交互请求。
+
+OAuth 授权不创建第二套用户系统。浏览器授权页复用 Harness ConnectionAuthentication 的已登录 Peer；若浏览器未登录，用户需先通过 DSH 签名入口登录，再重试授权。
+
+当前 bootstrap 只注册 health 和 get_profile。OAuth 默认关闭；开启前必须配置 HTTPS publicBaseUrl 和 Host Connection trustedHosts。
+
+## 3. OAuth 与持久化
+
+OAuth 使用 Authorization Code + PKCE S256 和 public-client Dynamic Client Registration。
+
+- issuer：publicBaseUrl。
+- resource：publicBaseUrl + /mcp。
+- discovery：/.well-known/oauth-authorization-server。
+- protected resource metadata：/.well-known/oauth-protected-resource/mcp（同时提供根路径形式）。
+- DCR：/oauth/register。
+- authorization：/oauth/authorize。
+- token：/oauth/token。
+- revocation：/oauth/revoke。
+
+clients、consents、authorization codes 和 grants 存入 Harness Storage Domain。Access/refresh token 只以 SHA-256 hash 存储；refresh token 使用 rotation。Storage Domain 复用标准 Base Profile 的 JSON backend，不再启动第二套 storage backend。
+
+当前实现 scope：
+
+- mcp:health
+- profile:read
+- offline_access
+
+项目、Session、任务和产物 scope 随对应工具实现逐步增加。
+
+## 4. MCP 传输
 
 - 使用官方 @modelcontextprotocol/server 与 @modelcontextprotocol/node SDK。
 - 使用 Streamable HTTP，不自定义 JSON-RPC framing。
 - MCP 请求生命周期与任务生命周期分离。客户端断开不能自动销毁已经受理的任务。
-- 每个请求的 AbortSignal 必须传递到可取消的读操作；不可安全取消的持久任务应由 Task Owner 管理。
-- 关闭插件时先撤销路由，再关闭 MCP handler 并释放资源。
+- 每个请求的 Peer 由 Harness WebServer authenticated admission 提供，并通过请求级 AsyncLocalStorage 传递给工具处理器。
+- 关闭插件时先撤销路由，再关闭 MCP handler 和 OAuth 存储资源。
 
-## 4. 项目与会话
+## 5. 项目与会话
 
 ### 项目
 
@@ -64,7 +100,7 @@ MCP 层只负责协议、身份、权限、参数校验、任务编排和结果�
 
 Agent preset 通过宿主 ctx.agentPresets 解析和挂载。不能由 MCP 调用参数任意改变模型、工具或权限模式。
 
-## 5. 异步任务
+## 6. 异步任务
 
 每次 start_task 创建稳定 taskId，并与 principalId、projectId、sessionId 绑定。Task 元数据存入 Storage Domain；Session 内容继续由 Harness Session Persistence 存储。
 
@@ -72,13 +108,13 @@ Agent preset 通过宿主 ctx.agentPresets 解析和挂载。不能由 MCP 调�
 
 状态机和恢复规则见任务契约。
 
-## 6. 日志与产物
+## 7. 日志与产物
 
 日志来自 Harness Session/Agent 的真实事件，按 Session 序号游标读取。MCP 返回分页结果，并提供下一游标与 retention gap 信息。
 
 产物通过 Harness Attachment / Deliverables 或经授权的项目文件能力读取。MCP 只暴露服务端生成的 artifactId，不接受调用方提交任意文件路径。
 
-## 7. 持久化与重启
+## 8. 持久化与重启
 
 - Session 历史：Harness Session Persistence。
 - Workspace：Harness Workspace Registry。
@@ -87,7 +123,7 @@ Agent preset 通过宿主 ctx.agentPresets 解析和挂载。不能由 MCP 调�
 
 重启时不自动重放不确定任务。若无法证明任务未执行或未产生副作用，标记为 interrupted/unknown 并要求显式恢复。
 
-## 8. 版本兼容
+## 9. 版本兼容
 
 插件以 DSH Bundle 发布，并在 package manifest 声明 engines.dsh。首个实现针对当前上游 Harness 0.2.3-alpha.4 的公开 API 形态开发；发布前必须再次核对目标 DSH 版本及公开类型。
 

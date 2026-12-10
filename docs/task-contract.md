@@ -22,8 +22,8 @@ ChatGPT 选择已授权项目和 Agent preset，创建或复用 Harness Session�
 
 | 工具 | 用途 | Scope |
 |---|---|---|
-| health | 检查 MCP endpoint 与插件可用性 | noauth |
-| get_profile | 返回当前 OAuth 身份的稳定 profile 信息 | authenticated |
+| health | 检查 MCP endpoint 与插件可用性 | 未启用 OAuth 时 noauth；启用后 mcp:health |
+| get_profile | 返回当前 OAuth 身份的稳定 profile 信息 | profile:read |
 | list_projects | 列出当前身份可访问的项目 | projects:read |
 | inspect_project | 读取一个项目的有限元数据 | projects:read |
 | list_sessions | 列出授权项目中的会话 | sessions:read |
@@ -70,13 +70,29 @@ start_task 必须先持久化任务身份和关联信息，再启动 Agent 工�
 
 ## 6. 认证与授权
 
-ChatGPT 自定义 MCP 的受保护读写工具采用 OAuth 2.1 Authorization Code + PKCE（S256）。资源服务器每次调用都必须校验 token 的签发者、有效期、resource/audience 和 scope。
+ChatGPT 自定义 MCP 的受保护工具采用 OAuth 2.1 Authorization Code + PKCE（S256），并支持 Dynamic Client Registration（public client）、refresh-token rotation 和 token revocation。
 
-首期 OAuth 实现优先采用可验证的 DCR public-client 流程；未完整实现 CIMD / private_key_jwt 前，不得在 metadata 中宣称支持。
+### 身份来源
 
-工具级 securitySchemes 是客户端发现元数据，不代替服务端授权。每次工具执行仍需由服务端将已验证身份映射为 principal，并检查资源权限。
+- 授权页复用 Harness 现有 ConnectionAuthentication，要求浏览器已经具有一个已认证的 Harness Peer。
+- 用户同意后，将该 Peer 的 Principal 绑定到 OAuth grant；不创建第二套用户账号或密码系统。
+- Bearer token Provider 通过 ctx.connection.authentication.register 注册，并且只对本插件的 /mcp 路径生效。
+- Provider 使用 ctx.connection.createPeer({ principal }) 创建专用 Peer，interactions 设置为 none；每次 MCP 请求由 Harness WebServer authenticated admission 传递该 Peer。
+- 后续如需接 CoreHub 或其他身份源，应通过 Harness AuthenticationProvider 将外部身份映射成 Principal，而不是绕开 Peer。
 
-身份提供方必须通过接口隔离。具体接入 CoreHub、外部 OIDC 或本地管理员身份源，须在 OAuth Issue 中核实现状后决定；不得凭空假定已有 OIDC 服务。
+### OAuth 约束
+
+- Authorization Code + PKCE，code_challenge_method=S256。
+- 动态注册只接受 public client，token_endpoint_auth_method=none。
+- redirect_uri 必须精确匹配已注册地址；生产使用 HTTPS，HTTP 仅允许 loopback。
+- Authorization code 短时有效且只能兑换一次。
+- access token 和 refresh token 只存储 SHA-256 hash，不存储明文。
+- refresh token 每次刷新都轮换；支持按 client_id 撤销 grant。
+- 校验 issuer、resource/audience、有效期、redirect_uri、PKCE 和 scope。
+- /mcp 未认证时返回 RFC 9728 resource_metadata challenge。
+- 工具级 securitySchemes 是客户端发现元数据，不代替服务端授权。每次工具执行仍需校验当前 Peer 和 scope。
+
+当前实现的 scope 仅有 mcp:health、profile:read。项目、Session、任务和产物 scope 必须在对应功能实现时逐项增加，不提前开放。
 
 ## 7. 安全边界
 
@@ -87,10 +103,13 @@ ChatGPT 自定义 MCP 的受保护读写工具采用 OAuth 2.1 Authorization Cod
 - 写操作、取消、授权拒绝和产物读取必须产生审计记录。
 - 输出必须有大小、分页和超时限制。
 - 凭据不能进入 Session prompt、MCP 输出或普通日志。
+- Host Connection trustedHosts 必须允许配置的公共 MCP 主机；公网入口必须使用 HTTPS。
 
 ## 8. 重启与恢复
 
 Harness 重启后，已持久化的 Session 由 Harness 自己恢复。MCP 插件根据 Task 元数据重新建立任务索引，并核对 Session 状态。
+
+OAuth clients、consents、authorization codes 和 grants 存储在 Storage Domain；明文 token 不落盘。已过期 grant 在恢复时清理。
 
 对于无法证明是否已经产生外部副作用的任务，必须标记为 interrupted 或 unknown，不能自动重放。只有明确、可验证的恢复操作才能继续任务。
 
@@ -118,4 +137,4 @@ Harness 重启后，已持久化的 Session 由 Harness 自己恢复。MCP 插�
 
 ## 11. 当前实现状态
 
-本仓库刚初始化。首个垂直切片只提供无敏感数据的 health 工具和 Streamable HTTP 路由。OAuth、项目、Session 和任务工具尚未交付；在 OAuth 完成前，不得将当前 endpoint 当作可安全远程控制的生产服务。
+当前代码包含 Cordis 插件、Streamable HTTP、OAuth 2.1 bootstrap、DCR、PKCE、refresh rotation、revocation、resource metadata 和真实 MCP 协议测试。OAuth 默认关闭；开启后目前只暴露 health 和 get_profile 两个工具。项目授权、Session/Agent 任务、日志、产物和审计尚未交付，不能将当前版本描述为完整远程控制产品。
