@@ -16,21 +16,43 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Detect package
+        id: project
+        run: |
+          if [ -f package.json ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Setup Node.js
+        if: steps.project.outputs.present == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 24.22.3
 
       - name: Enable pnpm
+        if: steps.project.outputs.present == 'true'
         run: |
           corepack enable
           corepack prepare pnpm@11.7.0 --activate
 
       - name: Install dependencies
+        if: steps.project.outputs.present == 'true'
         run: pnpm install --no-frozen-lockfile
 
+      - name: Upload generated lockfile
+        if: steps.project.outputs.present == 'true' && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pnpm-lockfile
+          path: pnpm-lock.yaml
+          retention-days: 1
+
       - name: Typecheck, test, and build
+        if: steps.project.outputs.present == 'true'
         run: pnpm check
 
       - name: Verify package contents
+        if: steps.project.outputs.present == 'true'
         run: pnpm pack --dry-run
