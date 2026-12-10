@@ -52,7 +52,7 @@ const taskRecordSchema = z.object({
   requestFingerprint: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
 })
 
-type TaskRecord = z.infer<typeof taskRecordSchema>
+export type TaskRecord = z.infer<typeof taskRecordSchema>
 
 const sessionAccessSchema = z.object({
   sessionId: z.string().min(1).max(128),
@@ -90,6 +90,9 @@ const taskDomainSpec = defineDomain({
     artifact_index: domainTable<string, string>(z.string().uuid()),
   },
 })
+
+/** Exported for storage migration and restart-recovery integration tests. */
+export const TaskDomain = taskDomainSpec
 
 const ACTIVE_STATUSES = new Set<TaskStatus>(['queued', 'running', 'waiting_input'])
 
