@@ -103,3 +103,64 @@ OAuth discovery 会公布 `offline_access` 和 refresh-token 支持，避免 acc
 - 不要在 OAuth 完成前开放项目、Session、任务或文件工具。
 - 仅开放明确需要的 Host Connection trustedHosts。
 - 当前 OAuth E2E 使用测试身份 Provider；部署后还必须用真实 Harness 登录和 ChatGPT 完成产品验收。
+
+
+## 8. Nginx 反向代理示例
+
+以下示例只转发 MCP 与 OAuth 路由，不接管 Harness 其他页面。将 `127.0.0.1:PORT` 替换为现有 Harness WebServer 实际监听地址；TLS 证书由现有 Nginx/证书管理流程提供。
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name harness.example.com;
+
+    # ssl_certificate /path/to/fullchain.pem;
+    # ssl_certificate_key /path/to/privkey.pem;
+
+    location = /mcp {
+        proxy_pass http://127.0.0.1:PORT;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+
+    location ^~ /oauth/ {
+        proxy_pass http://127.0.0.1:PORT;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_read_timeout 60s;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+
+    location ^~ /.well-known/oauth- {
+        proxy_pass http://127.0.0.1:PORT;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+}
+```
+
+确认 Nginx 没有缓存、缓冲或改写 `/mcp` 的 Streamable HTTP 响应；OAuth 和 metadata 路径必须保留原始 URI。部署后应从公网检查 `/mcp` 返回的 OAuth challenge，以及两个 Protected Resource Metadata 路径和 Authorization Server Metadata。
+
+## 9. 故障排查
+
+- **ChatGPT 连接时返回 401**：先检查 `WWW-Authenticate` 中的 `resource_metadata`，确认 OAuth discovery 可从公网访问，再完成浏览器授权。
+- **授权页提示需要登录 Harness**：先在同一浏览器打开 Harness 签名 Web 入口登录，再重新发起 ChatGPT 授权。
+- **OAuth 授权成功但 token 到期后失联**：检查 metadata 是否公布 `offline_access`，授权请求是否包含该 scope，以及 token endpoint 是否返回 refresh token。
+- **工具列表缺少项目/Session/Task 工具**：检查 Profile 是否加载了本文件列出的 Agent、Session、Persisted Data、FileSystem 和 Agent Preset Registry 依赖；插件会在必要服务缺失时关闭这些工具。
+- **项目列表为空**：确认 Workspace Registry 是否有项目；非 owner 还需在 `projectAccess` 中用 `get_profile` 返回的 profileId 授权相应 projectId。
+- **产物列表为空**：确认执行任务的 Agent Preset 启用了 `dsh-tool-present`，且 Agent 实际发布了 `deliverables/presented` 事件。
+- **任务状态为 interrupted**：表示 Harness 重启时无法证明任务是否完成；插件不会自动重放。检查对应 Harness Session 后，再由用户显式创建新任务。
+- **工具定义变更后 ChatGPT 仍使用旧 schema**：在 ChatGPT 的插件管理界面刷新工具列表并重新检查权限。
