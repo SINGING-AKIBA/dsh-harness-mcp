@@ -1,6 +1,17 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import AgentDefaultModel from '@deepseek-ai/dsh-agent-default-model'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import AgentPreset from '@deepseek-ai/dsh-agent-preset'
+import AgentPresetRegistry from '@deepseek-ai/dsh-agent-preset-registry'
+import * as FsLocal from '@deepseek-ai/dsh-fs-local'
+import { LlmAdapter } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import * as SessionPersistenceJsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import HarnessMcp from '../src/index.js'
 import { createTestHost, type TestHost } from './support.js'
 
@@ -10,6 +21,20 @@ function testHeader(request: { headers: Headers | Readonly<Record<string, string
   if (key === undefined) return undefined
   const value = request.headers[key]
   return typeof value === 'string' ? value : value?.[0]
+}
+
+class FixedTextAdapter extends LlmAdapter {
+  constructor(private readonly reply: string) {
+    super()
+  }
+
+  override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    options.signal?.throwIfAborted()
+    yield { type: 'block-start', index: 0, blockType: 'text' }
+    yield { type: 'text-delta', index: 0, text: this.reply }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text: this.reply } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
 }
 
 async function postForm(origin: string, path: string, values: Record<string, string>): Promise<Response> {
@@ -43,10 +68,19 @@ describe('OAuth 2.1 authorization code + PKCE', () => {
   let accessToken = ''
   let refreshToken = ''
   let clientId = ''
+  let unregisterAdapter: (() => void) | undefined
   const redirectUri = 'http://127.0.0.1:32123/oauth/callback'
 
   beforeAll(async () => {
     host = await createTestHost()
+    await mountAgentLoopTestDependencies(host.ctx)
+    await host.ctx.plugin(SessionPersistenceJsonl, { root: join(host.storageRoot, 'sessions') })
+    await host.ctx.plugin(AgentPresetRegistry, { default: 'standard' })
+    await host.ctx.plugin(AgentPreset, { id: 'standard', plugins: [] })
+    await host.ctx.plugin(AgentDefaultModel, { provider: 'mock', model: 'mock' })
+    unregisterAdapter = host.ctx.llm.registerAdapter(['mock'], new FixedTextAdapter('ChatGPT remote MCP task completed'))
+    await host.ctx.plugin(AgentLoop, { agents: [] })
+    await host.ctx.plugin(FsLocal)
     const browserPeer = host.ctx.connection.createPeer({ principal: { kind: 'owner' } })
     host.ctx.connection.authentication.register({
       authenticate: request => testHeader(request, 'x-test-login') === 'allow' ? browserPeer : undefined,
@@ -62,6 +96,7 @@ describe('OAuth 2.1 authorization code + PKCE', () => {
   })
 
   afterAll(async () => {
+    unregisterAdapter?.()
     await host.dispose()
   })
 
@@ -117,7 +152,7 @@ describe('OAuth 2.1 authorization code + PKCE', () => {
     authorizeUrl.searchParams.set('response_type', 'code')
     authorizeUrl.searchParams.set('client_id', clientId)
     authorizeUrl.searchParams.set('redirect_uri', redirectUri)
-    authorizeUrl.searchParams.set('scope', 'mcp:health profile:read projects:read offline_access')
+    authorizeUrl.searchParams.set('scope', 'mcp:health profile:read projects:read sessions:read sessions:write tasks:read tasks:execute tasks:write tasks:cancel artifacts:read offline_access')
     authorizeUrl.searchParams.set('state', 'state-for-test')
     authorizeUrl.searchParams.set('code_challenge', challenge)
     authorizeUrl.searchParams.set('code_challenge_method', 'S256')
@@ -166,7 +201,7 @@ describe('OAuth 2.1 authorization code + PKCE', () => {
     const mcpClient = await connectWithToken(host.origin, accessToken)
     try {
       const tools = await mcpClient.listTools()
-      expect(tools.tools.map(tool => tool.name)).toEqual(['health', 'get_profile', 'list_projects', 'inspect_project'])
+      expect(tools.tools.map(tool => tool.name)).toEqual(['health', 'get_profile', 'list_projects', 'inspect_project', 'list_agent_presets', 'list_sessions', 'create_session', 'start_task', 'get_task_status', 'get_task_logs', 'list_task_artifacts', 'get_artifact', 'send_task_message', 'cancel_task'])
 
       const profile = await mcpClient.callTool({ name: 'get_profile', arguments: {} })
       expect(profile.isError).not.toBe(true)
@@ -198,6 +233,50 @@ describe('OAuth 2.1 authorization code + PKCE', () => {
       })
       expect(pathAsId.isError).toBe(true)
       expect(pathAsId.content).toContainEqual(expect.objectContaining({ text: 'project_not_found' }))
+
+      const presets = await mcpClient.callTool({ name: 'list_agent_presets', arguments: {} })
+      expect(presets.isError).not.toBe(true)
+      expect(presets.structuredContent).toMatchObject({ presets: [{ id: 'standard' }] })
+
+      const createdSession = await mcpClient.callTool({
+        name: 'create_session',
+        arguments: { projectId: 'project-test-0001', agentPreset: 'standard' },
+      })
+      expect(createdSession.isError).not.toBe(true)
+      const session = createdSession.structuredContent as { sessionId: string; projectId: string; agentPreset: string }
+      expect(session).toMatchObject({ projectId: 'project-test-0001', agentPreset: 'standard' })
+
+      const startedTask = await mcpClient.callTool({
+        name: 'start_task',
+        arguments: {
+          projectId: 'project-test-0001',
+          sessionId: session.sessionId,
+          prompt: 'Complete a short integration task and return the configured reply.',
+          requestId: randomUUID(),
+        },
+      })
+      expect(startedTask.isError).not.toBe(true)
+      const task = startedTask.structuredContent as { taskId: string; status: string }
+      expect(task.taskId).toBeTruthy()
+
+      const agent = host.ctx.agents.get(SessionId(session.sessionId))
+      expect(agent).toBeDefined()
+      await agent!.whenIdle()
+
+      const taskStatus = await mcpClient.callTool({
+        name: 'get_task_status',
+        arguments: { taskId: task.taskId },
+      })
+      expect(taskStatus.isError).not.toBe(true)
+      expect(taskStatus.structuredContent).toMatchObject({ taskId: task.taskId, status: 'completed' })
+
+      const taskLogs = await mcpClient.callTool({
+        name: 'get_task_logs',
+        arguments: { taskId: task.taskId },
+      })
+      expect(taskLogs.isError).not.toBe(true)
+      expect(taskLogs.structuredContent).toMatchObject({ taskId: task.taskId, retentionGap: false })
+      expect(JSON.stringify(taskLogs.structuredContent)).toContain('ChatGPT remote MCP task completed')
     } finally {
       await mcpClient.close()
     }
@@ -206,7 +285,7 @@ describe('OAuth 2.1 authorization code + PKCE', () => {
     // request remains bound to the OAuth grant Peer rather than the cookie Peer.
     const mixedClient = await connectWithToken(host.origin, accessToken, true)
     try {
-      expect((await mixedClient.listTools()).tools.map(tool => tool.name)).toEqual(['health', 'get_profile', 'list_projects', 'inspect_project'])
+      expect((await mixedClient.listTools()).tools.map(tool => tool.name)).toEqual(['health', 'get_profile', 'list_projects', 'inspect_project', 'list_agent_presets', 'list_sessions', 'create_session', 'start_task', 'get_task_status', 'get_task_logs', 'list_task_artifacts', 'get_artifact', 'send_task_message', 'cancel_task'])
     } finally {
       await mixedClient.close()
     }
