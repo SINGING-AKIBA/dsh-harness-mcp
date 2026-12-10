@@ -31,6 +31,12 @@ export function createMcpServer(): McpServer {
       title: 'Harness MCP health',
       description: 'Use this when checking that the remote Harness MCP endpoint is available. It performs no filesystem, project, Session, or task operation.',
       inputSchema: z.object({}),
+      outputSchema: z.object({
+        status: z.literal('ok'),
+        service: z.string(),
+        version: z.string(),
+        checkedAt: z.string(),
+      }),
       annotations: {
         readOnlyHint: true,
         destructiveHint: false,
@@ -43,7 +49,7 @@ export function createMcpServer(): McpServer {
     },
     async () => {
       const result = {
-        status: 'ok',
+        status: 'ok' as const,
         service: MCP_SERVER_NAME,
         version: manifest.version,
         checkedAt: new Date().toISOString(),
