@@ -53,7 +53,7 @@ OAuth 配置和部署步骤见 [配置与部署](./docs/configuration.md)。
 
 ## 当前安全状态
 
-OAuth 默认关闭。启用时必须配置 publicBaseUrl 和 Host Connection trustedHosts，并使用 HTTPS。当前仅开放 health 和 get_profile；项目、Session、Agent 任务、日志和文件工具尚未交付，因此还不是完整远程控制产品。
+OAuth 默认关闭。启用时必须配置 publicBaseUrl 和 Host Connection trustedHosts，并使用 HTTPS。当前已实现项目、Session、Agent 任务、日志、产物和审计工具代码；但真实 Harness Agent Host 集成测试、部署登录和 ChatGPT 网页端到端验收尚未完成，因此目前仍不能作为已验收的生产远程控制服务。
 
 ## 上游参考
 
