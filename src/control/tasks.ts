@@ -116,16 +116,16 @@ export interface TaskLogPage {
 
 function redactLogText(value: string): string {
   return value
-    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----/giu, '[REDACTED PRIVATE KEY]')
-    .replace(/\\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,})\\b/gu, '[REDACTED TOKEN]')
-    .replace(/(authorization\\s*:\\s*bearer\\s+)[A-Za-z0-9._~-]+/giu, '$1[REDACTED]')
-    .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|secret)\\s*[:=]\\s*)["']?[^\\s,"']+/giu, '$1[REDACTED]')
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/giu, '[REDACTED PRIVATE KEY]')
+    .replace(/\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,})\b/gu, '[REDACTED TOKEN]')
+    .replace(/(authorization\s*:\s*bearer\s+)[A-Za-z0-9._~-]+/giu, '$1[REDACTED]')
+    .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|secret)\s*[:=]\s*)["']?[^\s,"']+/giu, '$1[REDACTED]')
 }
 
 function textFromBlocks(blocks: readonly { type: string; text?: string }[]): string {
   return blocks.filter(block => block.type === 'text' && typeof block.text === 'string')
     .map(block => block.text ?? '')
-    .join('\\n')
+    .join('\n')
 }
 
 export function projectTaskLogEvent(event: import('@deepseek-ai/dsh-session').SessionEvent): TaskLogEvent {
