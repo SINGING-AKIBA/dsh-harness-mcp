@@ -1,3 +1,4 @@
 - insert:
     - id: harness-mcp
       name: '@sanchuang-dev/dsh-harness-mcp'
+      config: {}
