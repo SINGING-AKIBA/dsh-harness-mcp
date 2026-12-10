@@ -93,7 +93,7 @@ ChatGPT 自定义 MCP 的受保护工具采用 OAuth 2.1 Authorization Code + PK
 - /mcp 未认证时返回 RFC 9728 resource_metadata challenge。
 - 工具级 securitySchemes 是客户端发现元数据，不代替服务端授权。每次工具执行仍需校验当前 Peer 和 scope。
 
-当前代码已定义 mcp:health、profile:read、projects:read、sessions:read、sessions:write、tasks:read、tasks:execute、tasks:write、tasks:cancel 和 offline_access。Session/Task 工具仅在宿主加载 Agent Registry、Agent Loop、Agent Preset Registry 和 Session Persistence 时注册。
+当前代码已定义 mcp:health、profile:read、projects:read、sessions:read、sessions:write、tasks:read、tasks:execute、tasks:write、tasks:cancel、artifacts:read 和 offline_access。Session/Task 工具仅在宿主加载 Agent Registry、Agent Loop、Agent Preset Registry、Session Persistence、Session Data 和 FileSystem Provider 时注册。
 
 ## 7. 安全边界
 
@@ -138,4 +138,4 @@ OAuth clients、consents、authorization codes 和 grants 存储在 Storage Doma
 
 ## 11. 当前实现状态
 
-当前代码包含 Cordis 插件、Streamable HTTP、OAuth 2.1 bootstrap、DCR、PKCE、refresh rotation、revocation、resource metadata、项目发现/授权，以及在宿主 Agent 服务可用时注册的 Session 创建、Agent 任务启动/查询/追加指令/取消工具。Session 访问按 principalId + projectId 持久化绑定；start_task 使用 requestId 幂等保护；未终结任务在进程重启后标记为 interrupted，不自动重放。增量日志、交付文件索引和受控文件读取已有实现；完整写操作审计和真实 ChatGPT 产品验收仍未交付，不能将当前版本描述为完整远程控制产品。
+当前代码包含 Cordis 插件、Streamable HTTP、OAuth 2.1 bootstrap、DCR、PKCE、refresh rotation、revocation、resource metadata、项目发现/授权，以及在宿主 Agent 服务可用时注册的 Session 创建、Agent 任务启动/查询/追加指令/取消工具。Session 访问按 principalId + projectId 持久化绑定；start_task 使用 requestId 幂等保护；未终结任务在进程重启后标记为 interrupted，不自动重放。有界增量日志、交付文件索引和受控文件读取已有实现。任务日志响应包含 nextCursor、hasMore 和 retentionGap；当前 Harness SessionData 后端不裁剪历史，retentionGap 为 false，历史读取失败时返回明确错误。MCP 写操作、取消、产物读取、OAuth client/grant 生命周期及 scope/资源授权拒绝写入独立 Storage Domain 审计表。审计仅保存操作者标识、操作名、资源 ID、结果/错误码和时间，不保存 prompt、消息正文、文件内容、宿主路径或凭据；保留最近 90 天且最多 100,000 条。真实 Harness Agent Host 集成测试和 ChatGPT 产品验收仍未完成，不能将当前版本描述为完整远程控制产品。
