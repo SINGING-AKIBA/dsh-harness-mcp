@@ -63,7 +63,7 @@ OAuth 授权页复用 Harness 当前登录身份，不会另外要求一套 MCP 
 | send_task_message | tasks:write |
 | cancel_task | tasks:cancel |
 
-## 5. OAuth 端点
+审计记录由插件写入 Harness Storage Domain，保留最近 90 天且最多 100,000 条；不会保存任务 prompt、消息正文、文件内容或 OAuth 凭据。\n\n## 5. OAuth 端点
 
 - MCP resource：/mcp
 - Authorization Server Metadata：/.well-known/oauth-authorization-server
