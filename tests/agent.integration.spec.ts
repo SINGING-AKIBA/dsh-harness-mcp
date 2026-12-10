@@ -72,6 +72,9 @@ describe('real Harness Agent task orchestration', () => {
       tasks = new TaskService(ctx, projects)
       await tasks.initialize()
 
+      const presetRows = await tasks.listAgentPresets()
+      expect(presetRows).toMatchObject([{ id: 'standard' }])
+
       const created = await tasks.createSession(peer, projectId, 'standard')
       expect(created).toMatchObject({ projectId, agentPreset: 'standard' })
 
