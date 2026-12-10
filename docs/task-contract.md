@@ -138,4 +138,4 @@ OAuth clients、consents、authorization codes 和 grants 存储在 Storage Doma
 
 ## 11. 当前实现状态
 
-当前代码包含 Cordis 插件、Streamable HTTP、OAuth 2.1 bootstrap、DCR、PKCE、refresh rotation、revocation、resource metadata、项目发现/授权，以及在宿主 Agent 服务可用时注册的 Session 创建、Agent 任务启动/查询/追加指令/取消工具。Session 访问按 principalId + projectId 持久化绑定；start_task 使用 requestId 幂等保护；未终结任务在进程重启后标记为 interrupted，不自动重放。增量日志、产物读取、审计和真实 ChatGPT 产品验收仍未交付，不能将当前版本描述为完整远程控制产品。
+当前代码包含 Cordis 插件、Streamable HTTP、OAuth 2.1 bootstrap、DCR、PKCE、refresh rotation、revocation、resource metadata、项目发现/授权，以及在宿主 Agent 服务可用时注册的 Session 创建、Agent 任务启动/查询/追加指令/取消工具。Session 访问按 principalId + projectId 持久化绑定；start_task 使用 requestId 幂等保护；未终结任务在进程重启后标记为 interrupted，不自动重放。增量日志、交付文件索引和受控文件读取已有实现；完整写操作审计和真实 ChatGPT 产品验收仍未交付，不能将当前版本描述为完整远程控制产品。

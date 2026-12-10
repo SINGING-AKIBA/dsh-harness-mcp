@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { Buffer } from 'node:buffer'
-import { basename, extname } from 'node:path'
+import { extname } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
 import type { FsInfo, FsTarget } from '@deepseek-ai/dsh-fs'

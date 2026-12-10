@@ -105,7 +105,7 @@ Agent preset 通过宿主 ctx.agentPresets 解析和挂载。不能由 MCP 调�
 
 ## 6. 异步任务
 
-每次 start_task 创建稳定 taskId，并与 principalId、projectId、sessionId、requestId 绑定。Task 元数据与 MCP Session 所有权映射存入 Storage Domain；Session 内容继续由 Harness Session Persistence 存储。重复 requestId 不会重复执行。插件卸载或进程重启时，未终结任务标记为 interrupted，不自动重放。
+每次 start_task 创建稳定 taskId，并与 principalId、projectId、sessionId、requestId 绑定。Task 元数据、MCP Session 所有权映射、交付产物索引和幂等请求记录存入 Storage Domain；Session 内容继续由 Harness Session Persistence 存储。日志通过 Session Data 按游标读取并投影为脱敏事件摘要；交付文件只从 `deliverables/presented` 事件索引，读取前通过 `ctx.fs.resolve/contains/lstat/stat` 重新验证项目根目录和文件版本。重复 requestId 不会重复执行。插件卸载或进程重启时，未终结任务标记为 interrupted，不自动重放。
 
 同一 Session 首期最多允许一个活动任务。任务状态通过 Agent 状态和 Session 事件推进，不维护第二份完整输出日志。
 
