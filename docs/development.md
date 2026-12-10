@@ -28,7 +28,7 @@ tests/support.ts 以真实公开插件组合测试宿主：
 
 mcp.e2e.spec.ts 使用官方 MCP Client 和 Streamable HTTP transport 验证 initialize、tools/list、tools/call。
 
-oauth.e2e.spec.ts 使用测试用 AuthenticationProvider 模拟已登录 Harness Peer，验证 DCR、授权同意、PKCE、token exchange、Bearer Peer admission、scope 检查、refresh rotation、revocation 和 OAuth metadata。这个测试不代替真实 DSH 浏览器登录或 ChatGPT 产品连接验收。
+oauth.e2e.spec.ts 使用测试用 AuthenticationProvider 模拟已登录 Harness Peer，验证 DCR、授权同意、PKCE、token exchange、Bearer Peer admission、scope 检查、refresh rotation、revocation 和 OAuth metadata。audit.spec.ts 验证审计记录的持久化、结果分类和敏感内容排除。以上测试不代替真实 DSH Agent Host、浏览器登录或 ChatGPT 产品连接验收。
 
 ## 分支和提交
 
@@ -40,4 +40,4 @@ oauth.e2e.spec.ts 使用测试用 AuthenticationProvider 模拟已登录 Harness
 
 ## 重要限制
 
-当前只提供 health 和 get_profile。项目授权、Session/Agent 执行、日志和产物尚未实现。不要把本地协议测试通过描述成 ChatGPT 生产远程控制已完成。
+项目、Session、Agent 任务、日志、产物和审计已有实现代码。完整真实 Agent Host 集成测试、跨用户/项目安全测试、并发与恢复验证及 ChatGPT 网页产品验收仍未完成。不要把本地协议测试或 CI 通过描述成 ChatGPT 生产远程控制已完成。
