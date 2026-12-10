@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os'
 import { describe, expect, it } from 'vitest'
 import AgentDefaultModel from '@deepseek-ai/dsh-agent-default-model'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
+import TypertGatewayService from '@deepseek-ai/dsh-api-gateway'
+import RemoteAccessService from '@deepseek-ai/dsh-api-remote-access'
+import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import AgentPreset from '@deepseek-ai/dsh-agent-preset'
@@ -45,6 +48,9 @@ describe('real Harness Agent task orchestration', () => {
       await mountAgentLoopTestDependencies(ctx)
       await ctx.plugin(SessionPersistenceJsonl, { root: join(host.storageRoot, 'sessions') })
       await ctx.plugin(Loader)
+      await ctx.plugin(TypertRegistry)
+      await ctx.plugin(RemoteAccessService)
+      await ctx.plugin(TypertGatewayService)
       await ctx.plugin(AgentPresetRegistry, { default: 'standard' })
       await ctx.plugin(AgentPreset, { id: 'standard', plugins: [] })
       await ctx.plugin(AgentDefaultModel, { provider: 'mock', model: 'mock' })
