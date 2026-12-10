@@ -14,6 +14,8 @@ const clientSchema = z.object({
   clientId: z.string().min(1),
   clientName: z.string().min(1).max(120),
   redirectUris: z.array(z.string()).min(1).max(20),
+  grantTypes: z.array(z.enum(['authorization_code', 'refresh_token'])),
+  responseTypes: z.array(z.literal('code')),
   defaultScopes: z.array(z.string()),
   createdAt: z.number(),
 })
