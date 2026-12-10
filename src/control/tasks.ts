@@ -194,6 +194,7 @@ export interface TaskLogPage {
   events: TaskLogEvent[]
   nextCursor: number
   hasMore: boolean
+  retentionGap: boolean
 }
 
 function redactLogText(value: string): string {
@@ -924,7 +925,8 @@ export class TaskService {
         remainingChars -= clipped.length
         return { ...item, summary: clipped }
       })
-      return { taskId, events: projected, nextCursor: to, hasMore: to < end }
+      // Harness SessionData exposes a complete contiguous event log; this backend does not trim history.
+      return { taskId, events: projected, nextCursor: to, hasMore: to < end, retentionGap: false }
     })
   }
 
