@@ -45,15 +45,15 @@
 
 本项目以 DSH Bundle 发布。安装到已有 Web Profile 时，使用 DSH 插件管理命令；私有仓库安装需要当前机器已具备 GitHub 访问权限：
 
-    dsh plugin --profile web add git+https://github.com/SINGING-AKIBA/dsh-harness-mcp.git
+    dsh plugin --profile <profile> add git+https://github.com/SINGING-AKIBA/dsh-harness-mcp.git
 
-Bundle 会将插件行插入目标 Profile。插件依赖目标 Profile 已加载 Harness WebServer、Connection 和 Storage Domain。
+Bundle 会将插件行插入目标 Profile。首次从 Git 安装时，DSH/pnpm 可能要求显式批准本包的 prepare/build 脚本；只允许该包并按 CLI 提示添加到 Profile 的 pnpm-workspace.yaml allowBuilds，不要全局放开所有构建脚本。插件依赖目标 Profile 已加载 Harness WebServer、Connection 和 Storage Domain。
 
 OAuth 配置和部署步骤见 [配置与部署](./docs/configuration.md)。
 
 ## 当前安全状态
 
-OAuth 默认关闭。启用时必须配置 publicBaseUrl 和 Host Connection trustedHosts，并使用 HTTPS。当前已实现项目、Session、Agent 任务、日志、产物和审计工具代码；但真实 Harness Agent Host 集成测试、部署登录和 ChatGPT 网页端到端验收尚未完成，因此目前仍不能作为已验收的生产远程控制服务。
+OAuth 默认关闭。启用时必须配置 publicBaseUrl 和 Host Connection trustedHosts，并使用 HTTPS。当前已通过真实 Cordis Host / Agent / Session 集成测试，覆盖任务执行、日志、幂等、跨主体隔离、取消、重启恢复和产物路径边界；但生产 Harness Profile 登录、真实工具/审批策略及 ChatGPT 网页端到端验收尚未完成，因此目前仍不能作为已验收的生产远程控制服务。
 
 ## 上游参考
 
