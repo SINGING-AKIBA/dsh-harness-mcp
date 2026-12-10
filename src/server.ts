@@ -353,6 +353,45 @@ export function createMcpServer(options: McpServerOptions): McpServer {
       },
     )
 
+
+    server.registerTool(
+      'get_task_logs',
+      {
+        title: 'Read Harness task logs',
+        description: 'Read a bounded, redacted projection of the task Session event log after the task start cursor. Tool arguments and raw tool outputs are not exposed.',
+        inputSchema: z.object({
+          taskId: z.string().uuid(),
+          cursor: z.number().int().nonnegative().optional(),
+          limit: z.number().int().min(1).max(50).default(30),
+        }),
+        outputSchema: z.object({
+          taskId: z.string(),
+          events: z.array(z.object({
+            seq: z.number().int().nonnegative(),
+            time: z.number(),
+            type: z.string(),
+            summary: z.string(),
+            turn: z.number().int().optional(),
+            step: z.number().int().optional(),
+          })),
+          nextCursor: z.number().int().nonnegative(),
+          hasMore: z.boolean(),
+        }),
+        annotations: readOnlyAnnotations,
+        _meta: { securitySchemes: [{ type: 'oauth2', scopes: ['tasks:read'] }] },
+      },
+      async ({ taskId, cursor, limit }) => {
+        const peer = options.getPeer()
+        if (peer === undefined || !options.hasScope(peer, 'tasks:read')) return insufficientScope()
+        try {
+          const result = await options.tasks!.getTaskLogs(peer, taskId, cursor, limit)
+          return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }
+        } catch (error) {
+          return taskError(error)
+        }
+      },
+    )
+
     server.registerTool(
       'send_task_message',
       {

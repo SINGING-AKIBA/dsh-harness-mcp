@@ -13,6 +13,7 @@ import { hashToken, principalProfileId } from '../oauth/utils.js'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-session-persistence'
+import type {} from '@deepseek-ai/dsh-session-data'
 
 const taskStatusSchema = z.enum([
   'queued',
@@ -39,6 +40,7 @@ const taskRecordSchema = z.object({
   startedAt: z.string().optional(),
   finishedAt: z.string().optional(),
   terminalReason: z.string().optional(),
+  startSeq: z.number().int().nonnegative(),
   lastObservedSeq: z.number().int().nonnegative(),
   requestId: z.string().uuid().optional(),
   requestFingerprint: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
@@ -93,6 +95,95 @@ export interface SessionCreated {
   projectId: string
   agentPreset: string
   createdAt: string
+}
+
+
+export interface TaskLogEvent {
+  seq: number
+  time: number
+  type: string
+  summary: string
+  turn?: number
+  step?: number
+}
+
+export interface TaskLogPage {
+  taskId: string
+  events: TaskLogEvent[]
+  nextCursor: number
+  hasMore: boolean
+}
+
+function redactLogText(value: string): string {
+  return value
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----/giu, '[REDACTED PRIVATE KEY]')
+    .replace(/\\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,})\\b/gu, '[REDACTED TOKEN]')
+    .replace(/(authorization\\s*:\\s*bearer\\s+)[A-Za-z0-9._~-]+/giu, '$1[REDACTED]')
+    .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|secret)\\s*[:=]\\s*)["']?[^\\s,"']+/giu, '$1[REDACTED]')
+}
+
+function textFromBlocks(blocks: readonly { type: string; text?: string }[]): string {
+  return blocks.filter(block => block.type === 'text' && typeof block.text === 'string')
+    .map(block => block.text ?? '')
+    .join('\\n')
+}
+
+export function projectTaskLogEvent(event: import('@deepseek-ai/dsh-session').SessionEvent): TaskLogEvent {
+  let message = 'Session event: ' + event.type
+  let turn: number | undefined
+  let step: number | undefined
+
+  switch (event.type) {
+    case 'user/message':
+      message = 'User: ' + redactLogText(textFromBlocks(event.data.content))
+      break
+    case 'assistant/message':
+      turn = event.data.turn
+      step = event.data.step
+      message = 'Assistant: ' + redactLogText(textFromBlocks(event.data.message.content))
+      break
+    case 'tool/call':
+      turn = event.data.turn
+      step = event.data.step
+      message = 'Tool call: ' + event.data.name
+      break
+    case 'tool/result':
+      turn = event.data.turn
+      step = event.data.step
+      message = event.data.message.isError
+        ? 'Tool result failed' + (event.data.error?.code === undefined ? '' : ': ' + event.data.error.code)
+        : 'Tool result succeeded'
+      break
+    case 'turn/start':
+      turn = event.data.turn
+      message = 'Turn started'
+      break
+    case 'turn/end':
+      turn = event.data.turn
+      message = 'Turn ended: ' + event.data.reason.kind
+      break
+    case 'step/start':
+      turn = event.data.turn
+      step = event.data.step
+      message = 'Step started'
+      break
+    case 'step/end':
+      turn = event.data.turn
+      step = event.data.step
+      message = 'Step ended'
+      break
+    default:
+      break
+  }
+
+  return {
+    seq: Number(event.seq),
+    time: event.time,
+    type: event.type,
+    summary: message.slice(0, 4_000),
+    ...(turn === undefined ? {} : { turn }),
+    ...(step === undefined ? {} : { step }),
+  }
 }
 
 export interface TaskSummary {
@@ -445,6 +536,7 @@ export class TaskService {
         status: 'queued',
         createdAt: now,
         updatedAt: now,
+        startSeq: Number(agent.session.seq),
         lastObservedSeq: Number(agent.session.seq),
         requestId,
         requestFingerprint,
@@ -485,6 +577,52 @@ export class TaskService {
     const latest = this.table.get(taskId)
     if (latest === undefined) throw new TaskServiceError('task_not_found')
     return summary(latest)
+  }
+
+
+  /** Read a bounded, redacted projection of the task's persisted Session events. */
+  async getTaskLogs(
+    peer: PeerScope,
+    taskId: string,
+    cursor?: number,
+    limit = 30,
+  ): Promise<TaskLogPage> {
+    const record = await this.ownedTask(peer, taskId)
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50) {
+      throw new TaskServiceError('invalid_task_log_limit')
+    }
+    let project: AuthorizedProject
+    try {
+      project = await this.projects.requireProject(peer, record.projectId)
+    } catch {
+      throw new TaskServiceError('project_not_found_or_not_authorized')
+    }
+
+    let data
+    try {
+      data = await this.ctx.sessionData.open(SessionId(record.sessionId), { mode: 'read' })
+    } catch {
+      throw new TaskServiceError('session_history_unavailable')
+    }
+    if (data.header.cwd !== project.path || data.header.agentPreset !== record.agentPreset) {
+      throw new TaskServiceError('session_project_mismatch')
+    }
+
+    const end = Number(data.seq)
+    const from = cursor ?? record.startSeq
+    if (!Number.isSafeInteger(from) || from < record.startSeq || from > end) {
+      throw new TaskServiceError('invalid_task_log_cursor')
+    }
+    const to = Math.min(from + limit, end)
+    const events = await data.readEvents(SessionLogOffset(from), SessionLogOffset(to))
+    let remainingChars = 16_000
+    const projected = events.map(event => {
+      const item = projectTaskLogEvent(event)
+      const clipped = item.summary.slice(0, Math.max(0, remainingChars))
+      remainingChars -= clipped.length
+      return { ...item, summary: clipped }
+    })
+    return { taskId, events: projected, nextCursor: to, hasMore: to < end }
   }
 
   async sendTaskMessage(peer: PeerScope, taskId: string, message: string): Promise<TaskSummary> {
