@@ -258,7 +258,7 @@ describe('real Harness Agent task orchestration', () => {
       const started = await tasks.startTask(peer, projectId, session.sessionId, 'Complete the artifact integration task.', randomUUID())
       await agent!.whenIdle()
 
-      const appendSessionEvent = agent!.session.append as unknown as (type: string, data: unknown) => void
+      const appendSessionEvent = agent!.session.append.bind(agent!.session) as unknown as (type: string, data: unknown) => void
       appendSessionEvent('deliverables/presented', {
         turn: 1,
         callId: 'artifact-present-test',
