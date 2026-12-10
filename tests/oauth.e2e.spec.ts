@@ -15,6 +15,7 @@ import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import * as SessionPersistenceJsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import type {} from '@deepseek-ai/dsh-tool-present'
+import { AuditService } from '../src/audit.js'
 import HarnessMcp from '../src/index.js'
 import { createTestHost, type TestHost } from './support.js'
 
@@ -306,6 +307,18 @@ describe('OAuth 2.1 authorization code + PKCE', () => {
       expect(artifact.isError).not.toBe(true)
       expect(JSON.stringify(artifact.structuredContent)).toContain('[REDACTED]')
       expect(JSON.stringify(artifact.structuredContent)).not.toContain('artifact-password-value')
+
+      const audit = await AuditService.open(host.ctx)
+      try {
+        const auditEvents = await audit.listRecent()
+        expect(auditEvents.some(event => event.operation === 'project.inspect' && event.outcome === 'denied')).toBe(true)
+        expect(auditEvents.some(event => event.operation === 'task.start' && event.outcome === 'succeeded')).toBe(true)
+        expect(auditEvents.some(event => event.operation === 'task.logs.read' && event.outcome === 'succeeded')).toBe(true)
+        expect(auditEvents.some(event => event.operation === 'task.artifacts.list' && event.outcome === 'succeeded')).toBe(true)
+        expect(auditEvents.some(event => event.operation === 'artifact.read' && event.outcome === 'succeeded')).toBe(true)
+      } finally {
+        await audit.dispose()
+      }
     } finally {
       await mcpClient.close()
     }
