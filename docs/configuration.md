@@ -6,7 +6,7 @@
 - 使用标准 Web Profile。
 - Profile 已加载 WebServer、client-connection、storage-json 和 storage-domain。
 - Harness 已配置一种浏览器身份认证 Provider，使登录后的浏览器请求能够解析为 Harness Peer。
-- 如需 Session/Task 工具，Profile 还必须加载 Agent Registry、Agent Loop、Agent Preset Registry、Session Persistence、Session Data Provider 和 FileSystem Provider。
+- 如需 Session/Task 工具，Profile 还必须加载 Agent Registry、Agent Loop、Agent Default Model、Agent Preset Registry、Session Persistence、Persisted Session Data、Session Projection、System Prompt、Tools、Scope 和 FileSystem Provider。\n- Agent Preset Registry 依赖 Cordis Loader / Include；同时确保 Host 提供 dsh-agent-preset-registry 声明的其他 peer services（如 dsh-settings、dsh-tools、dsh-scope、dsh-session-projection）。\n- Cordis 版本必须满足 package.json 声明的 >=4.2.0-alpha.3 <5.0.0。
 - MCP 对外使用 HTTPS；内部 WebServer 可以由现有反向代理转发。
 
 插件不安装第二套 Storage backend，也不创建本地用户账号。
