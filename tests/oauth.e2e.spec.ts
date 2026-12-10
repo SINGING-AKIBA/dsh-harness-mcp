@@ -290,7 +290,8 @@ describe('OAuth 2.1 authorization code + PKCE', () => {
       agent!.session.append('deliverables/presented' as never, {
         turn: 1,
         callId: 'mcp-artifact-present-test' as never,
-        files: [{ path: await realpath(artifactPath), description: 'MCP generated result' }], } as never)
+        files: [{ path: await realpath(artifactPath), description: 'MCP generated result' }],
+      } as never)
       const listedArtifacts = await mcpClient.callTool({
         name: 'list_task_artifacts',
         arguments: { taskId: task.taskId },
