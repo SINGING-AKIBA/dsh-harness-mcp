@@ -94,7 +94,7 @@ MCP 的工具注解只帮助 ChatGPT 识别操作性质，不构成权限边界�
 
 ## 8. 当前状态
 
-OAuth bootstrap 已有本地端到端测试，覆盖 DCR、PKCE、授权同意、MCP bearer admission、scope 检查、refresh rotation 和 revocation。项目工具及条件启用的 Session/Task 工具均在服务端执行资源授权，Session 所有权按 principal 持久化。任务日志仅输出有界事件摘要，省略原始工具参数与工具输出，并对文本凭据进行常见格式脱敏。产物仅来自 Agent 显式 `deliverables/presented` 事件；读取时重新验证项目目录包含关系、拒绝符号链接和非普通文件、检查文件版本，并限制为文本 128 KiB、二进制 32 KiB。持久化审计已接入 MCP 工具和 OAuth client/grant 操作；真实 ChatGPT 产品连接、部署 Host 登录及完整真实 Agent Host 集成测试仍需单独验收。
+OAuth bootstrap 已有本地端到端测试，覆盖 DCR、PKCE、授权同意、MCP bearer admission、scope 检查、refresh rotation 和 revocation。项目工具及条件启用的 Session/Task 工具均在服务端执行资源授权，Session 所有权按 principal 持久化。任务日志仅输出有界事件摘要，省略原始工具参数与工具输出，并对文本凭据进行常见格式脱敏。产物仅来自 Agent 显式 `deliverables/presented` 事件；读取时重新验证项目目录包含关系、拒绝符号链接和非普通文件、检查文件版本，并限制为文本 128 KiB、二进制 32 KiB。持久化审计已接入 MCP 工具和 OAuth client/grant 操作；真实 Cordis Host / Agent / Session 集成测试已覆盖任务执行、日志、幂等、跨主体隔离、并发取消和重启恢复；但仍需验证生产 Profile 的工具审批策略、真实产物文件访问、更多跨项目/路径攻击用例，以及部署 Host 登录和 ChatGPT 网页端 OAuth 产品验收。
 
 参考：
 
