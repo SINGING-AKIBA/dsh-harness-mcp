@@ -712,7 +712,7 @@ export class TaskService {
     project: AuthorizedProject,
     data: {
       seq: number
-      readEvents: (from: number, to: number) => Promise<import('@deepseek-ai/dsh-session').SessionEvent[]>
+      readEvents: (from: number, to: number) => Promise<readonly import('@deepseek-ai/dsh-session').SessionEvent[]>
     },
   ): Promise<TaskArtifactSummary[]> {
     const found: TaskArtifactSummary[] = []
@@ -858,7 +858,7 @@ export class TaskService {
     operation: (session: {
       header: SessionHeader
       seq: number
-      readEvents: (from: number, to: number) => Promise<import('@deepseek-ai/dsh-session').SessionEvent[]>
+      readEvents: (from: number, to: number) => Promise<readonly import('@deepseek-ai/dsh-session').SessionEvent[]>
     }) => Promise<T>,
   ): Promise<T> {
     const id = SessionId(record.sessionId)
@@ -881,18 +881,14 @@ export class TaskService {
     } catch {
       throw new TaskServiceError('session_history_unavailable')
     }
-    try {
-      if (data.header.cwd !== project.path || data.header.agentPreset !== record.agentPreset) {
-        throw new TaskServiceError('session_project_mismatch')
-      }
-      return await operation({
-        header: data.header,
-        seq: Number(data.seq),
-        readEvents: async (from, to) => await data.readEvents(SessionLogOffset(from), SessionLogOffset(to)),
-      })
-    } finally {
-      await data.close()
+    if (data.header.cwd !== project.path || data.header.agentPreset !== record.agentPreset) {
+      throw new TaskServiceError('session_project_mismatch')
     }
+    return await operation({
+      header: data.header,
+      seq: Number(data.seq),
+      readEvents: async (from, to) => await data.readEvents(SessionLogOffset(from), SessionLogOffset(to)),
+    })
   }
 
   /** Read a bounded, redacted projection of the task's Session events. */
