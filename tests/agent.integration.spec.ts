@@ -230,7 +230,7 @@ describe('real Harness Agent task orchestration', () => {
   it('marks persisted unsettled tasks interrupted on restart without replaying them', async () => {
     const host = await createTestHost()
     const projectRoot = await mkdtemp(join(tmpdir(), 'dsh-mcp-recovery-project-'))
-    const adapter = new FixedTextAdapter([])
+    const adapter = new FixedTextAdapter(['persisted session history'])
     let tasks: TaskService | undefined
     let unregisterAdapter: (() => void) | undefined
     try {
@@ -247,39 +247,41 @@ describe('real Harness Agent task orchestration', () => {
       tasks = new TaskService(host.ctx, projects)
       await tasks.initialize()
       const session = await tasks.createSession(peer, projectId, 'standard')
+      const agent = host.ctx.agents.get(SessionId(session.sessionId))
+      expect(agent).toBeDefined()
+      const started = await tasks.startTask(peer, projectId, session.sessionId, 'Persist this task before simulating restart.', randomUUID())
+      await agent!.whenIdle()
+      expect((await tasks.getTaskStatus(peer, started.taskId)).status).toBe('completed')
+
+      // Close the old plugin instance, then restore a persisted non-terminal record
+      // to model a process crash that happened before the task outcome was observed.
       await tasks.dispose()
       tasks = undefined
+      expect(host.ctx.agents.get(SessionId(session.sessionId))).toBeUndefined()
 
-      const taskId = randomUUID()
+      const domain = await host.ctx.storageDomain.open(TaskDomain)
+      const taskTable = domain.table('tasks')
+      const persisted = taskTable.get(started.taskId)
+      expect(persisted).toBeDefined()
       const now = new Date().toISOString()
-      const record: TaskRecord = {
-        taskId,
-        principalId: principalProfileId(peer.principal),
-        projectId,
-        sessionId: session.sessionId,
-        agentPreset: 'standard',
+      await taskTable.put(started.taskId, {
+        ...persisted!,
         status: 'running',
-        createdAt: now,
         updatedAt: now,
         startedAt: now,
-        startSeq: 0,
-        lastObservedSeq: 0,
-        requestId: randomUUID(),
-        requestFingerprint: 'a'.repeat(64),
-      }
-      const domain = await host.ctx.storageDomain.open(TaskDomain)
-      await domain.table('tasks').put(taskId, record)
+        finishedAt: undefined,
+        terminalReason: undefined,
+      })
       await domain.close()
 
       tasks = new TaskService(host.ctx, projects)
       await tasks.initialize()
-      const recovered = await tasks.getTaskStatus(peer, taskId)
+      const recovered = await tasks.getTaskStatus(peer, started.taskId)
       expect(recovered).toMatchObject({
-        taskId,
+        taskId: started.taskId,
         status: 'interrupted',
         terminalReason: 'host_restarted_with_unsettled_task',
       })
-      expect(host.ctx.agents.get(SessionId(session.sessionId))).toBeUndefined()
       await expect(tasks.startTask(
         peer,
         projectId,
