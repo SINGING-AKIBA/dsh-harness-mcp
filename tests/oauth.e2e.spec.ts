@@ -286,7 +286,7 @@ describe('OAuth 2.1 authorization code + PKCE', () => {
 
       const artifactPath = join(host.storageRoot, 'mcp-result.txt')
       await writeFile(artifactPath, 'MCP result password=artifact-password-value')
-      agent!.session.append('deliverables/presented', {
+      agent!.session.append('deliverables/presented' as never, {
         turn: 1,
         callId: 'mcp-artifact-present-test' as never,
         files: [{ path: await realpath(artifactPath), description: 'MCP generated result' }],
