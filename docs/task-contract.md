@@ -26,7 +26,8 @@ ChatGPT 选择已授权项目和 Agent preset，创建或复用 Harness Session�
 | get_profile | 返回当前 OAuth 身份的稳定 profile 信息 | profile:read |
 | list_projects | 列出当前身份可访问的项目 | projects:read |
 | inspect_project | 读取一个项目的有限元数据 | projects:read |
-| list_sessions | 列出授权项目中的会话 | sessions:read |
+| list_agent_presets | 列出宿主已配置的 Agent Preset | sessions:read |
+| list_sessions | 列出当前身份创建并获准访问的项目会话 | sessions:read |
 | create_session | 在授权项目中创建 Harness Session | sessions:write |
 | start_task | 启动真实 Harness Agent 任务并立即返回 taskId | tasks:execute |
 | get_task_status | 查询任务状态和关联 Session | tasks:read |
@@ -56,9 +57,9 @@ ChatGPT 选择已授权项目和 Agent preset，创建或复用 Harness Session�
 - interrupted
 - unknown
 
-start_task 必须先持久化任务身份和关联信息，再启动 Agent 工作；成功受理后立即返回 taskId，不等待整个任务完成。
+start_task 必须接收 UUID 格式的 requestId，并先持久化任务身份、requestId 和关联信息，再启动 Agent 工作；相同身份重复提交同一个 requestId 和相同请求内容时返回原 taskId，不重复执行；同一 requestId 对应不同内容时拒绝。成功受理后立即返回 taskId，不等待整个任务完成。
 
-同一 Session 的任务执行必须有明确的串行化规则，不能因并发 MCP 请求而重复启动同一任务。
+同一 Session 的任务执行必须有明确的串行化规则，不能因并发 MCP 请求而重复启动同一任务。每个 MCP 创建的 Session 还必须在 Storage Domain 中绑定 principalId 与 projectId；列表和控制操作同时校验 OAuth 主体、项目授权及 Session 所有权。未登记所有者的既有 Harness Session 默认不向 MCP 暴露，避免仅凭共享 Workspace 访问其他用户的会话。
 
 ## 5. 数据所有权
 
@@ -92,7 +93,7 @@ ChatGPT 自定义 MCP 的受保护工具采用 OAuth 2.1 Authorization Code + PK
 - /mcp 未认证时返回 RFC 9728 resource_metadata challenge。
 - 工具级 securitySchemes 是客户端发现元数据，不代替服务端授权。每次工具执行仍需校验当前 Peer 和 scope。
 
-当前实现的 scope 仅有 mcp:health、profile:read。项目、Session、任务和产物 scope 必须在对应功能实现时逐项增加，不提前开放。
+当前代码已定义 mcp:health、profile:read、projects:read、sessions:read、sessions:write、tasks:read、tasks:execute、tasks:write、tasks:cancel 和 offline_access。Session/Task 工具仅在宿主加载 Agent Registry、Agent Loop、Agent Preset Registry 和 Session Persistence 时注册。
 
 ## 7. 安全边界
 
@@ -137,4 +138,4 @@ OAuth clients、consents、authorization codes 和 grants 存储在 Storage Doma
 
 ## 11. 当前实现状态
 
-当前代码包含 Cordis 插件、Streamable HTTP、OAuth 2.1 bootstrap、DCR、PKCE、refresh rotation、revocation、resource metadata 和真实 MCP 协议测试。OAuth 默认关闭；开启后目前只暴露 health 和 get_profile 两个工具。项目授权、Session/Agent 任务、日志、产物和审计尚未交付，不能将当前版本描述为完整远程控制产品。
+当前代码包含 Cordis 插件、Streamable HTTP、OAuth 2.1 bootstrap、DCR、PKCE、refresh rotation、revocation、resource metadata、项目发现/授权，以及在宿主 Agent 服务可用时注册的 Session 创建、Agent 任务启动/查询/追加指令/取消工具。Session 访问按 principalId + projectId 持久化绑定；start_task 使用 requestId 幂等保护；未终结任务在进程重启后标记为 interrupted，不自动重放。增量日志、产物读取、审计和真实 ChatGPT 产品验收仍未交付，不能将当前版本描述为完整远程控制产品。

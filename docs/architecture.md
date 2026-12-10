@@ -49,7 +49,7 @@ OAuth 开启时：
 
 OAuth 授权不创建第二套用户系统。浏览器授权页复用 Harness ConnectionAuthentication 的已登录 Peer；若浏览器未登录，用户需先通过 DSH 签名入口登录，再重试授权。
 
-当前 bootstrap 只注册 health 和 get_profile。OAuth 默认关闭；开启前必须配置 HTTPS publicBaseUrl 和 Host Connection trustedHosts。
+OAuth 默认关闭；开启前必须配置 HTTPS publicBaseUrl 和 Host Connection trustedHosts。Host 已加载 Agent Registry、Agent Loop、Agent Preset Registry 与 Session Persistence 时，额外注册 Session/Task 工具；缺少任一服务时保持这些工具不可见。
 
 ## 3. OAuth 与持久化
 
@@ -70,6 +70,9 @@ clients、consents、authorization codes 和 grants 存入 Harness Storage Domai
 
 - mcp:health
 - profile:read
+- projects:read
+- sessions:read / sessions:write
+- tasks:read / tasks:execute / tasks:write / tasks:cancel
 - offline_access
 
 项目、Session、任务和产物 scope 随对应工具实现逐步增加。
@@ -92,8 +95,8 @@ clients、consents、authorization codes 和 grants 存入 Harness Storage Domai
 
 ### Session / Agent
 
-- 新建：ctx.agents.create({ sessionId, meta: { cwd, agentPreset }, setup })。
-- 恢复：ctx.agents.resume({ resumeSessionId })。
+- 新建：ctx.agents.create({ sessionId, meta: { cwd, agentPreset }, setup })，并通过 Workspace.attachSession 归属项目。
+- 恢复：ctx.agents.resume({ resumeSessionId, setup })，使用 Session header 中记录的原 Agent Preset。
 - 输入：agent.followup(createUserMessage(...))。
 - 观察：agent.status、agent.session、agent.whenIdle()。
 - 取消：agent.cancel(cause)；拥有 AgentHandle 的插件负责资源生命周期。
@@ -102,7 +105,7 @@ Agent preset 通过宿主 ctx.agentPresets 解析和挂载。不能由 MCP 调�
 
 ## 6. 异步任务
 
-每次 start_task 创建稳定 taskId，并与 principalId、projectId、sessionId 绑定。Task 元数据存入 Storage Domain；Session 内容继续由 Harness Session Persistence 存储。
+每次 start_task 创建稳定 taskId，并与 principalId、projectId、sessionId、requestId 绑定。Task 元数据与 MCP Session 所有权映射存入 Storage Domain；Session 内容继续由 Harness Session Persistence 存储。重复 requestId 不会重复执行。插件卸载或进程重启时，未终结任务标记为 interrupted，不自动重放。
 
 同一 Session 首期最多允许一个活动任务。任务状态通过 Agent 状态和 Session 事件推进，不维护第二份完整输出日志。
 

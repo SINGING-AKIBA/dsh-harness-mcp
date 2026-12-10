@@ -6,6 +6,7 @@
 - 使用标准 Web Profile。
 - Profile 已加载 WebServer、client-connection、storage-json 和 storage-domain。
 - Harness 已配置一种浏览器身份认证 Provider，使登录后的浏览器请求能够解析为 Harness Peer。
+- 如需 Session/Task 工具，Profile 还必须加载 Agent Registry、Agent Loop、Agent Preset Registry、Session Persistence 和 Session Data Provider。
 - MCP 对外使用 HTTPS；内部 WebServer 可以由现有反向代理转发。
 
 插件不安装第二套 Storage backend，也不创建本地用户账号。
@@ -53,6 +54,13 @@ OAuth 授权页复用 Harness 当前登录身份，不会另外要求一套 MCP 
 |---|---|
 | health | mcp:health |
 | get_profile | profile:read |
+| list_projects / inspect_project | projects:read |
+| list_agent_presets / list_sessions | sessions:read |
+| create_session | sessions:write |
+| start_task | tasks:execute（必须提供 UUID requestId） |
+| get_task_status | tasks:read |
+| send_task_message | tasks:write |
+| cancel_task | tasks:cancel |
 
 ## 5. OAuth 端点
 

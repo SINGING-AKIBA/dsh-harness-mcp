@@ -37,7 +37,7 @@ MCP 服务可以读取项目数据、创建 Agent 任务并触发工具执行，
 - OAuth Peer 使用 interactions=none。
 - 工具执行仍需校验当前 Peer 和具体 scope；工具元数据不构成授权边界。
 
-当前 scope 仅开放 mcp:health、profile:read 和 offline_access。项目、Session、任务和产物权限尚未开放。
+当前 scope 包含 mcp:health、profile:read、projects:read、sessions:read、sessions:write、tasks:read、tasks:execute、tasks:write、tasks:cancel 和 offline_access。每次工具调用仍需同时通过 scope 与项目/Session/Task 资源授权。
 
 OAuth 默认关闭。开启时必须设置 publicBaseUrl 为 HTTPS origin，并在 Host Connection trustedHosts 中允许该公共主机。不得将默认关闭的 health-only 模式误认为完整远程控制服务。
 
@@ -55,7 +55,7 @@ OAuth 默认关闭。开启时必须设置 publicBaseUrl 为 HTTPS origin，并�
 1. OAuth scope：主体是否具有调用此类工具的权限。
 2. Resource policy：主体是否有权访问指定 projectId / sessionId / taskId / artifactId。
 
-调用方不得通过参数指定 principalId、userId 或角色。服务端从已验证 Peer 的 Principal 中解析身份。
+调用方不得通过参数指定 principalId、userId 或角色。服务端从已验证 Peer 的 Principal 中解析身份。MCP 创建的每个 Session 都以 Storage Domain 记录 principalId + projectId + sessionId；Session 列表和后续操作必须命中这条所有权映射。没有映射的既有 Session 默认不可见，不按 Workspace 共享成员身份自动开放。
 
 ## 4. 文件系统边界
 
@@ -74,7 +74,7 @@ MCP 的工具注解只帮助 ChatGPT 识别操作性质，不构成权限边界�
 
 ## 6. 任务安全与恢复
 
-- 每个任务有唯一 taskId，启动请求具备幂等键或明确的重复请求拒绝规则。
+- 每个任务有唯一 taskId；start_task 必须提供 UUID requestId，服务端保存请求内容指纹。同一主体以相同 requestId 重试时返回原 task，不重复派发；相同 requestId 对应不同内容时拒绝。
 - 同一 Session 的任务串行化。
 - 取消请求与任务完成必须有单一终态决策。
 - 重启后不自动重放无法证明未产生副作用的任务。
@@ -94,7 +94,7 @@ MCP 的工具注解只帮助 ChatGPT 识别操作性质，不构成权限边界�
 
 ## 8. 当前状态
 
-OAuth bootstrap 已有本地端到端测试，覆盖 DCR、PKCE、授权同意、MCP bearer admission、scope 检查、refresh rotation 和 revocation。真实 ChatGPT 产品连接与部署 Host 登录仍需单独验收。项目、Session、任务和文件能力在相应权限及资源隔离实现前不得注册。
+OAuth bootstrap 已有本地端到端测试，覆盖 DCR、PKCE、授权同意、MCP bearer admission、scope 检查、refresh rotation 和 revocation。项目工具及条件启用的 Session/Task 工具均在服务端执行资源授权，Session 所有权按 principal 持久化。真实 ChatGPT 产品连接与部署 Host 登录仍需单独验收；增量日志、产物和审计尚未实现。
 
 参考：
 
