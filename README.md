@@ -6,20 +6,18 @@
 
 ## 当前进度
 
-- [x] 建立 GitHub Issues 与阶段任务。
-- [x] 定义任务契约、架构和安全边界。
-- [x] 初始化 ESM / TypeScript / pnpm 工程。
-- [x] 实现 Cordis 插件和 /mcp Streamable HTTP 路由。
-- [x] 实现 bootstrap health 工具及真实 MCP 协议 E2E。
+- [x] 建立 GitHub Issues、任务契约、架构与安全边界。
+- [x] 初始化 ESM / TypeScript / pnpm 工程及 DSH Bundle。
+- [x] 实现 Cordis 插件、Harness WebServer 的 /mcp Streamable HTTP endpoint。
 - [x] 实现 OAuth 2.1 Authorization Code + PKCE、DCR、resource metadata、refresh rotation 和 revocation。
-- [x] 复用 Harness ConnectionAuthentication / Peer 作为 OAuth 身份边界。
-- [x] 增加 OAuth 流程与 Bearer MCP 调用 E2E。
-- [ ] 项目授权和目录隔离（[#5](https://github.com/SINGING-AKIBA/dsh-harness-mcp/issues/5)）。
-- [ ] Harness Session / Agent 任务编排（[#6](https://github.com/SINGING-AKIBA/dsh-harness-mcp/issues/6)）。
-- [ ] 持久化任务状态和重启恢复（[#7](https://github.com/SINGING-AKIBA/dsh-harness-mcp/issues/7)）。
-- [ ] 日志、产物和审计（[#8](https://github.com/SINGING-AKIBA/dsh-harness-mcp/issues/8)）。
-- [ ] 完整部署和 ChatGPT 产品验收（[#9](https://github.com/SINGING-AKIBA/dsh-harness-mcp/issues/9)）。
+- [x] 实现项目发现、授权和目录边界校验（[#5](https://github.com/SINGING-AKIBA/dsh-harness-mcp/issues/5)）。
+- [x] 实现 Harness Session 创建/恢复及 Agent 异步任务编排代码（[#6](https://github.com/SINGING-AKIBA/dsh-harness-mcp/issues/6)）。
+- [x] 实现任务元数据持久化、requestId 幂等和重启中断恢复（[#7](https://github.com/SINGING-AKIBA/dsh-harness-mcp/issues/7)）。
+- [x] 实现有界任务日志、受控产物读取和持久化审计（[#8](https://github.com/SINGING-AKIBA/dsh-harness-mcp/issues/8)）。
+- [ ] 完成真实 Harness Agent Host 集成、安全边界和并发/恢复测试。
+- [ ] 完成真实部署、ChatGPT 网页 OAuth 连接及项目任务产品验收（[#9](https://github.com/SINGING-AKIBA/dsh-harness-mcp/issues/9)）。
 
+当前开发 PR：[PR #10](https://github.com/SINGING-AKIBA/dsh-harness-mcp/pull/10)（Draft）。代码实现进度不代表产品验收完成。
 ## 架构原则
 
 - 通过 Harness 公共 Cordis 服务扩展，不复制 Agent Runtime。
