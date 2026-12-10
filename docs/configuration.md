@@ -71,7 +71,13 @@ OpenAI 当前帮助文档将自定义 MCP 服务器连接列为 ChatGPT Business
 
 审计记录由插件写入 Harness Storage Domain，保留最近 90 天且最多 100,000 条；不会保存任务 prompt、消息正文、文件内容或 OAuth 凭据。
 
-## 5. ChatGPT 端连接资格\n\n请先确认当前 ChatGPT 账户/工作区允许创建自定义 MCP 连接。OpenAI 帮助文档：[Connecting custom MCP servers in ChatGPT](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)。该文档当前列出的可用套餐为 Business、Enterprise/Edu；Plus 个人账户若没有自定义 MCP 入口，需先解决账户或工作区权限。\n\nOAuth discovery 会公布 `offline_access` 和 refresh-token 支持，避免 access token 到期后无法续期。\n\n## 6. OAuth 端点
+## 5. ChatGPT 端连接资格
+
+请先确认当前 ChatGPT 账户/工作区允许创建自定义 MCP 连接。OpenAI 帮助文档：[Connecting custom MCP servers in ChatGPT](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)。该文档当前列出的可用套餐为 Business、Enterprise/Edu；Plus 个人账户若没有自定义 MCP 入口，需先解决账户或工作区权限。
+
+OAuth discovery 会公布 `offline_access` 和 refresh-token 支持，避免 access token 到期后无法续期。
+
+## 6. OAuth 端点
 
 - MCP resource：/mcp
 - Authorization Server Metadata：/.well-known/oauth-authorization-server
