@@ -74,6 +74,7 @@ function safeReasonCode(error: unknown): string {
  */
 export class AuditService {
   private readonly events: KvTable<string, AuditRecord>
+  private writesSincePrune = 0
 
   private constructor(
     private readonly ctx: Context,
@@ -120,6 +121,15 @@ export class AuditService {
       ...(outcome === 'started' ? {} : { completedAt: now }),
     }
     await this.events.put(auditId, record)
+    this.writesSincePrune += 1
+    if (this.writesSincePrune >= 1_000) {
+      this.writesSincePrune = 0
+      try {
+        await this.prune()
+      } catch (error) {
+        this.ctx.logger.warn(new Error('harness-mcp: audit retention pruning failed', { cause: error }))
+      }
+    }
     return auditId
   }
 
