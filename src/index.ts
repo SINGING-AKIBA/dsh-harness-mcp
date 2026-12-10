@@ -101,6 +101,7 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
       && getService('agents') !== undefined
       && getService('agentLoop') !== undefined
       && getService('agentPresets') !== undefined
+      && getService('agentDefaultModel') !== undefined
       && getService('sessionPersistence') !== undefined
       && getService('sessionData') !== undefined
       && getService('fs') !== undefined) {

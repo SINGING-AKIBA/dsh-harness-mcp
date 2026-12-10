@@ -5,7 +5,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
 import type { FsInfo, FsTarget } from '@deepseek-ai/dsh-fs'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-agent-default-model'
 import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { SessionHeader, TurnEndReason } from '@deepseek-ai/dsh-session'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
@@ -452,12 +454,15 @@ export class TaskService {
     }
     const preset = await this.resolvePreset(requestedPreset)
     const sessionId = SessionId(randomUUID())
+    const agentOptions = { ...this.ctx.agentDefaultModel.currentSelection() }
     let handle: AgentHandle
     try {
       handle = await this.ctx.agents.create({
         sessionId,
         meta: { cwd: project.path, agentPreset: preset.id },
+        agentOptions,
         setup: async (agentCtx, agent) => {
+          installModelSelection(agentCtx)
           await this.ctx.agentPresets.mount(agentCtx, preset.id)
           if (project.workspace !== undefined) await project.workspace.attachSession(agent.id)
         },
@@ -492,14 +497,18 @@ export class TaskService {
     if (existing !== undefined) {
       if (existing.session.header.cwd !== project.path) throw new TaskServiceError('session_project_mismatch')
       if (existing.session.header.agentPreset === undefined) throw new TaskServiceError('session_missing_agent_preset')
+      if (existing.status !== 'idle') throw new TaskServiceError('session_agent_busy')
       return existing
     }
     if (header.agentPreset === undefined) throw new TaskServiceError('session_missing_agent_preset')
     const preset = await this.resolvePreset(header.agentPreset)
+    const agentOptions = { ...this.ctx.agentDefaultModel.currentSelection() }
     try {
       const handle = await this.ctx.agents.resume({
         resumeSessionId: id,
+        agentOptions,
         setup: async agentCtx => {
+          installModelSelection(agentCtx)
           await this.ctx.agentPresets.mount(agentCtx, preset.id)
         },
       })
@@ -608,9 +617,13 @@ export class TaskService {
         return summary(previousRequest[1])
       }
 
-      const active = [...this.table.entries()].some(([, record]) =>
-        record.sessionId === sessionId && isActive(record.status))
-      if (active) throw new TaskServiceError('session_already_has_active_task')
+      const sessionTasks = [...this.table.entries()].filter(([, record]) => record.sessionId === sessionId)
+      if (sessionTasks.some(([, record]) => isActive(record.status))) {
+        throw new TaskServiceError('session_already_has_active_task')
+      }
+      if (sessionTasks.some(([, record]) => record.status === 'interrupted' || record.status === 'unknown')) {
+        throw new TaskServiceError('session_has_unresolved_task_create_new_session')
+      }
       const agent = await this.ensureAgent(project, header)
       const taskId = randomUUID()
       const now = new Date().toISOString()
@@ -825,7 +838,50 @@ export class TaskService {
     }
   }
 
-  /** Read a bounded, redacted projection of the task's persisted Session events. */
+  private async withTaskSession<T>(
+    record: TaskRecord,
+    project: AuthorizedProject,
+    operation: (session: {
+      header: SessionHeader
+      seq: number
+      readEvents: (from: number, to: number) => Promise<import('@deepseek-ai/dsh-session').SessionEvent[]>
+    }) => Promise<T>,
+  ): Promise<T> {
+    const id = SessionId(record.sessionId)
+    const live = this.ctx.agents.get(id)
+    if (live !== undefined) {
+      const session = live.session
+      if (session.header.cwd !== project.path || session.header.agentPreset !== record.agentPreset) {
+        throw new TaskServiceError('session_project_mismatch')
+      }
+      return await operation({
+        header: session.header,
+        seq: Number(session.seq),
+        readEvents: async (from, to) => await session.readEvents(SessionLogOffset(from), SessionLogOffset(to)),
+      })
+    }
+
+    let data
+    try {
+      data = await this.ctx.sessionData.open(id, { mode: 'read' })
+    } catch {
+      throw new TaskServiceError('session_history_unavailable')
+    }
+    try {
+      if (data.header.cwd !== project.path || data.header.agentPreset !== record.agentPreset) {
+        throw new TaskServiceError('session_project_mismatch')
+      }
+      return await operation({
+        header: data.header,
+        seq: Number(data.seq),
+        readEvents: async (from, to) => await data.readEvents(SessionLogOffset(from), SessionLogOffset(to)),
+      })
+    } finally {
+      await data.close()
+    }
+  }
+
+  /** Read a bounded, redacted projection of the task's Session events. */
   async getTaskLogs(
     peer: PeerScope,
     taskId: string,
@@ -843,31 +899,23 @@ export class TaskService {
       throw new TaskServiceError('project_not_found_or_not_authorized')
     }
 
-    let data
-    try {
-      data = await this.ctx.sessionData.open(SessionId(record.sessionId), { mode: 'read' })
-    } catch {
-      throw new TaskServiceError('session_history_unavailable')
-    }
-    if (data.header.cwd !== project.path || data.header.agentPreset !== record.agentPreset) {
-      throw new TaskServiceError('session_project_mismatch')
-    }
-
-    const end = Number(data.seq)
-    const from = cursor ?? record.startSeq
-    if (!Number.isSafeInteger(from) || from < record.startSeq || from > end) {
-      throw new TaskServiceError('invalid_task_log_cursor')
-    }
-    const to = Math.min(from + limit, end)
-    const events = await data.readEvents(SessionLogOffset(from), SessionLogOffset(to))
-    let remainingChars = 16_000
-    const projected = events.map(event => {
-      const item = projectTaskLogEvent(event)
-      const clipped = item.summary.slice(0, Math.max(0, remainingChars))
-      remainingChars -= clipped.length
-      return { ...item, summary: clipped }
+    return await this.withTaskSession(record, project, async session => {
+      const end = session.seq
+      const from = cursor ?? record.startSeq
+      if (!Number.isSafeInteger(from) || from < record.startSeq || from > end) {
+        throw new TaskServiceError('invalid_task_log_cursor')
+      }
+      const to = Math.min(from + limit, end)
+      const events = await session.readEvents(from, to)
+      let remainingChars = 16_000
+      const projected = events.map(event => {
+        const item = projectTaskLogEvent(event)
+        const clipped = item.summary.slice(0, Math.max(0, remainingChars))
+        remainingChars -= clipped.length
+        return { ...item, summary: clipped }
+      })
+      return { taskId, events: projected, nextCursor: to, hasMore: to < end }
     })
-    return { taskId, events: projected, nextCursor: to, hasMore: to < end }
   }
 
   async sendTaskMessage(peer: PeerScope, taskId: string, message: string): Promise<TaskSummary> {
@@ -912,20 +960,31 @@ export class TaskService {
         })
         return summary(interrupted)
       }
-      agent.cancel({ kind: 'user' })
       try {
+        agent.cancel({ kind: 'user' })
         await agent.whenIdle()
         await this.observeIdleTask(taskId, agent)
       } catch {
-        // The cancel request is issued; the terminal record below remains explicit.
+        // Cancellation is only a request until the Agent confirms quiescence.
+        const latest = this.table.get(taskId)
+        if (latest === undefined) throw new TaskServiceError('task_not_found')
+        return summary(latest)
       }
       let latest = this.table.get(taskId)
       if (latest !== undefined && isActive(latest.status)) {
-        latest = await this.updateTask(taskId, {
-          status: 'cancelled',
-          finishedAt: new Date().toISOString(),
-          terminalReason: 'cancel_requested',
-        })
+        if (latest.status === 'waiting_input' && agent.status === 'idle') {
+          latest = await this.updateTask(taskId, {
+            status: 'cancelled',
+            finishedAt: new Date().toISOString(),
+            terminalReason: 'cancelled_while_waiting_for_input',
+          })
+        } else {
+          latest = await this.updateTask(taskId, {
+            status: 'unknown',
+            finishedAt: new Date().toISOString(),
+            terminalReason: 'cancel_requested_without_terminal_event',
+          })
+        }
       }
       if (latest === undefined) throw new TaskServiceError('task_not_found')
       return summary(latest)
