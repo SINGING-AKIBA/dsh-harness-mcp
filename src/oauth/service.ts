@@ -4,6 +4,7 @@ import type {} from '@deepseek-ai/dsh-storage-domain'
 import type { ConnectionTrustRequest, PeerScope } from '@deepseek-ai/dsh-client-connection'
 import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
 import { OAuthDomain } from './domain.js'
+import type { AuditService } from '../audit.js'
 import type {
   OAuthClientRecord,
   OAuthCodeRecord,
@@ -22,6 +23,7 @@ import {
   parseScopes,
   pkceS256,
   principalFingerprint,
+  principalProfileId,
   randomOpaqueToken,
   SUPPORTED_SCOPES,
   validateRedirectUri,
@@ -89,6 +91,7 @@ export class OAuthService {
     private readonly ctx: Context,
     private readonly domain: OAuthDomainHandle,
     private readonly config: OAuthServiceConfig,
+    private readonly audit?: AuditService,
   ) {
     this.publicBaseUrl = normalizePublicBaseUrl(config.publicBaseUrl)
     this.resourceUrl = this.publicBaseUrl + '/mcp'
@@ -98,9 +101,9 @@ export class OAuthService {
     this.grants = domain.table('grants')
   }
 
-  static async open(ctx: Context, config: OAuthServiceConfig): Promise<OAuthService> {
+  static async open(ctx: Context, config: OAuthServiceConfig, audit?: AuditService): Promise<OAuthService> {
     const domain = await ctx.storageDomain.open(OAuthDomain)
-    const service = new OAuthService(ctx, domain, config)
+    const service = new OAuthService(ctx, domain, config, audit)
     await service.restoreGrants()
     return service
   }
@@ -163,7 +166,10 @@ export class OAuthService {
   }
 
   registerClient(input: unknown): Promise<Record<string, unknown>> {
-    return this.registerClientInner(input)
+    const operation = () => this.registerClientInner(input)
+    return this.audit === undefined
+      ? operation()
+      : this.audit.run(undefined, { operation: 'oauth.client.register', resourceType: 'oauth_client' }, operation)
   }
 
   private async registerClientInner(input: unknown): Promise<Record<string, unknown>> {
@@ -239,7 +245,14 @@ export class OAuthService {
   }
 
   beginAuthorization(input: AuthorizationRequest, principal: Principal): Promise<AuthorizationConsent> {
-    return this.beginAuthorizationInner(input, principal)
+    const operation = () => this.beginAuthorizationInner(input, principal)
+    return this.audit === undefined
+      ? operation()
+      : this.audit.run(principalProfileId(principal), {
+        operation: 'oauth.authorization.request',
+        resourceType: 'oauth_consent',
+        resourceId: input.clientId,
+      }, operation)
   }
 
   private async beginAuthorizationInner(input: AuthorizationRequest, principal: Principal): Promise<AuthorizationConsent> {
@@ -289,7 +302,18 @@ export class OAuthService {
     return { consentId, clientName: client.clientName, scopes }
   }
 
-  async approveAuthorization(consentId: string, principal: Principal, approved: boolean): Promise<string> {
+  approveAuthorization(consentId: string, principal: Principal, approved: boolean): Promise<string> {
+    const operation = () => this.approveAuthorizationInner(consentId, principal, approved)
+    return this.audit === undefined
+      ? operation()
+      : this.audit.run(principalProfileId(principal), {
+        operation: approved ? 'oauth.consent.approve' : 'oauth.consent.deny',
+        resourceType: 'oauth_consent',
+        resourceId: consentId,
+      }, operation)
+  }
+
+  private async approveAuthorizationInner(consentId: string, principal: Principal, approved: boolean): Promise<string> {
     const consent = this.consents.get(consentId)
     if (consent === undefined || consent.expiresAt <= Date.now()) {
       if (consent !== undefined) await this.consents.delete(consentId)
@@ -332,7 +356,7 @@ export class OAuthService {
     codeVerifier: string
     resource: string
   }): Promise<TokenResponse> {
-    return this.withCodeExchangeLock(async () => {
+    const operation = () => this.withCodeExchangeLock(async () => {
       const codeHash = hashToken(input.code)
       const record = this.codes.get(codeHash)
       if (record === undefined || record.expiresAt <= Date.now()
@@ -354,9 +378,27 @@ export class OAuthService {
       await this.codes.delete(codeHash)
       return this.issueGrant(record, input.clientId)
     })
+    return this.audit === undefined
+      ? operation()
+      : this.audit.run(undefined, {
+        operation: 'oauth.token.exchange',
+        resourceType: 'oauth_client',
+        resourceId: input.clientId,
+      }, operation)
   }
 
-  async refresh(input: { refreshToken: string; clientId: string; resource: string }): Promise<TokenResponse> {
+  refresh(input: { refreshToken: string; clientId: string; resource: string }): Promise<TokenResponse> {
+    const operation = () => this.refreshInner(input)
+    return this.audit === undefined
+      ? operation()
+      : this.audit.run(undefined, {
+        operation: 'oauth.token.refresh',
+        resourceType: 'oauth_client',
+        resourceId: input.clientId,
+      }, operation)
+  }
+
+  private async refreshInner(input: { refreshToken: string; clientId: string; resource: string }): Promise<TokenResponse> {
     const oldHash = hashToken(input.refreshToken)
     const grantId = this.refreshIndex.get(oldHash)
     if (grantId === undefined || input.resource !== this.resourceUrl) {
@@ -434,7 +476,18 @@ export class OAuthService {
     }
   }
 
-  async revoke(token: string, clientId: string): Promise<void> {
+  revoke(token: string, clientId: string): Promise<void> {
+    const operation = () => this.revokeInner(token, clientId)
+    return this.audit === undefined
+      ? operation()
+      : this.audit.run(undefined, {
+        operation: 'oauth.token.revoke',
+        resourceType: 'oauth_client',
+        resourceId: clientId,
+      }, operation)
+  }
+
+  private async revokeInner(token: string, clientId: string): Promise<void> {
     const hash = hashToken(token)
     const grantId = this.accessIndex.get(hash) ?? this.refreshIndex.get(hash)
     if (grantId === undefined) return
@@ -448,6 +501,13 @@ export class OAuthService {
       this.grantsByPeer.delete(peer.id)
       await peer.dispose()
     }
+  }
+
+  async recordAuthorizationDenied(): Promise<void> {
+    await this.audit?.denied(undefined, {
+      operation: 'oauth.authorization.authenticate',
+      resourceType: 'oauth_authorization',
+    }, 'harness_login_required')
   }
 
   authenticate(request: ConnectionTrustRequest): PeerScope | undefined {
