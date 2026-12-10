@@ -100,16 +100,18 @@ export class OAuthService {
   static async open(ctx: Context, config: OAuthServiceConfig): Promise<OAuthService> {
     const domain = await ctx.storageDomain.open(OAuthDomain)
     const service = new OAuthService(ctx, domain, config)
-    service.restoreGrants()
+    await service.restoreGrants()
     return service
   }
 
-  private restoreGrants(): void {
+  private async restoreGrants(): Promise<void> {
     const now = Date.now()
-    for (const [, grant] of this.grants.entries()) {
+    for (const [grantId, grant] of this.grants.entries()) {
       if (grant.accessTokenExpiresAt > now
         || (grant.refreshTokenExpiresAt !== undefined && grant.refreshTokenExpiresAt > now)) {
         this.indexGrant(grant)
+      } else {
+        await this.grants.delete(grantId)
       }
     }
   }
@@ -184,10 +186,13 @@ export class OAuthService {
       ? ['code']
       : input.response_types
     if (!Array.isArray(requestedGrantTypes)
+      || !requestedGrantTypes.includes('authorization_code')
       || requestedGrantTypes.some(value => value !== 'authorization_code' && value !== 'refresh_token')) {
       throw new OAuthError('invalid_client_metadata', 400, 'only authorization_code and refresh_token grant types are supported')
     }
-    if (!Array.isArray(requestedResponseTypes) || requestedResponseTypes.some(value => value !== 'code')) {
+    if (!Array.isArray(requestedResponseTypes)
+      || !requestedResponseTypes.includes('code')
+      || requestedResponseTypes.some(value => value !== 'code')) {
       throw new OAuthError('invalid_client_metadata', 400, 'only the code response type is supported')
     }
     if (input.token_endpoint_auth_method !== undefined && input.token_endpoint_auth_method !== 'none') {
@@ -352,6 +357,8 @@ export class OAuthService {
       || current.refreshTokenHash !== oldHash
       || current.refreshTokenExpiresAt === undefined
       || current.refreshTokenExpiresAt <= Date.now()
+      || current.resource !== this.resourceUrl
+      || this.clients.get(input.clientId) === undefined
       || !current.scopes.includes('offline_access')) {
       throw new OAuthError('invalid_grant', 400, 'refresh token is invalid or expired')
     }
@@ -413,12 +420,12 @@ export class OAuthService {
     }
   }
 
-  async revoke(token: string): Promise<void> {
+  async revoke(token: string, clientId: string): Promise<void> {
     const hash = hashToken(token)
     const grantId = this.accessIndex.get(hash) ?? this.refreshIndex.get(hash)
     if (grantId === undefined) return
     const grant = this.grants.get(grantId)
-    if (grant === undefined) return
+    if (grant === undefined || clientId === '' || grant.clientId !== clientId) return
     await this.grants.delete(grantId)
     this.removeGrantIndexes(grant)
     const peer = this.peersByGrant.get(grantId)
@@ -446,7 +453,6 @@ export class OAuthService {
     const grant = this.grants.get(grantId)
     if (grant === undefined || grant.accessTokenExpiresAt <= Date.now()
       || grant.resource !== this.resourceUrl) {
-      this.accessIndex.delete(hash)
       return undefined
     }
     return this.ensurePeer(grant)
