@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { realpath, writeFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import AgentDefaultModel from '@deepseek-ai/dsh-agent-default-model'
@@ -13,6 +14,7 @@ import { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import * as SessionPersistenceJsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
+import type {} from '@deepseek-ai/dsh-tool-present'
 import HarnessMcp from '../src/index.js'
 import { createTestHost, type TestHost } from './support.js'
 
@@ -281,6 +283,29 @@ describe('OAuth 2.1 authorization code + PKCE', () => {
       expect(taskLogs.isError).not.toBe(true)
       expect(taskLogs.structuredContent).toMatchObject({ taskId: task.taskId, retentionGap: false })
       expect(JSON.stringify(taskLogs.structuredContent)).toContain('ChatGPT remote MCP task completed')
+
+      const artifactPath = join(host.storageRoot, 'mcp-result.txt')
+      await writeFile(artifactPath, 'MCP result password=artifact-password-value')
+      agent!.session.append('deliverables/presented', {
+        turn: 1,
+        callId: 'mcp-artifact-present-test' as never,
+        files: [{ path: await realpath(artifactPath), description: 'MCP generated result' }],
+      })
+      const listedArtifacts = await mcpClient.callTool({
+        name: 'list_task_artifacts',
+        arguments: { taskId: task.taskId },
+      })
+      expect(listedArtifacts.isError).not.toBe(true)
+      const artifactList = listedArtifacts.structuredContent as { artifacts: Array<{ artifactId: string; name: string }> }
+      expect(artifactList.artifacts).toMatchObject([{ name: 'mcp-result.txt' }])
+
+      const artifact = await mcpClient.callTool({
+        name: 'get_artifact',
+        arguments: { artifactId: artifactList.artifacts[0]!.artifactId },
+      })
+      expect(artifact.isError).not.toBe(true)
+      expect(JSON.stringify(artifact.structuredContent)).toContain('[REDACTED]')
+      expect(JSON.stringify(artifact.structuredContent)).not.toContain('artifact-password-value')
     } finally {
       await mcpClient.close()
     }
