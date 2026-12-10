@@ -28,7 +28,7 @@ tests/support.ts 以真实公开插件组合测试宿主：
 
 mcp.e2e.spec.ts 使用官方 MCP Client 和 Streamable HTTP transport 验证 initialize、tools/list、tools/call。
 
-oauth.e2e.spec.ts 使用测试用 AuthenticationProvider 模拟已登录 Harness Peer，验证 DCR、授权同意、PKCE、token exchange、Bearer Peer admission、scope 检查、refresh rotation、revocation 和 OAuth metadata。audit.spec.ts 验证审计记录的持久化、结果分类和敏感内容排除。以上测试不代替真实 DSH Agent Host、浏览器登录或 ChatGPT 产品连接验收。
+oauth.e2e.spec.ts 使用测试用 AuthenticationProvider 模拟已登录 Harness Peer，验证 DCR、授权同意、PKCE、token exchange、Bearer Peer admission、scope 检查、refresh rotation、revocation 和 OAuth metadata。audit.spec.ts 验证审计记录的持久化、结果分类和敏感内容排除。agent.integration.spec.ts 使用真实 Cordis Host、Agent Loop、Agent Preset Registry、Session Persistence 和公共 Agent/Session API，覆盖任务执行、日志、幂等、跨主体隔离、并发取消及重启恢复；oauth.e2e.spec.ts 通过真实 Streamable HTTP MCP Client + OAuth 调用真实 Harness Agent 任务。测试模型使用确定性 Adapter，不访问外部模型服务。这些测试仍不代替生产 DSH Profile、真实工具/审批配置、浏览器登录或 ChatGPT 网页产品验收。
 
 ## 分支和提交
 
