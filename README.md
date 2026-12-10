@@ -47,9 +47,9 @@
 
     dsh plugin --profile <profile> add git+https://github.com/SINGING-AKIBA/dsh-harness-mcp.git
 
-Bundle 会将插件行插入目标 Profile。首次从 Git 安装时，DSH/pnpm 可能要求显式批准本包的 prepare/build 脚本；只允许该包并按 CLI 提示添加到 Profile 的 pnpm-workspace.yaml allowBuilds，不要全局放开所有构建脚本。插件依赖目标 Profile 已加载 Harness WebServer、Connection 和 Storage Domain。
+Bundle 会将插件行插入目标 Profile。仓库为公开 GitHub 仓库，通常无需 GitHub 凭据。首次从 Git 安装时，DSH/pnpm 可能要求显式批准本包的 prepare/build 脚本；只允许该包并按 CLI 提示添加到 Profile 的 pnpm-workspace.yaml allowBuilds，不要全局放开所有构建脚本。插件依赖目标 Profile 已加载 Harness WebServer、Connection 和 Storage Domain。
 
-OAuth 配置和部署步骤见 [配置与部署](./docs/configuration.md)。
+OAuth 配置和部署步骤见 [配置与部署](./docs/configuration.md)。 ChatGPT 自定义 MCP 的套餐/工作区资格也在该文档中说明；当前 OpenAI 帮助文档列出 Business、Enterprise/Edu 网页版支持。
 
 ## 当前安全状态
 
