@@ -243,7 +243,7 @@ describe('OAuth 2.1 authorization code + PKCE', () => {
       expect(pathAsId.content).toContainEqual(expect.objectContaining({ text: 'project_not_found' }))
 
       const presets = await mcpClient.callTool({ name: 'list_agent_presets', arguments: {} })
-      expect(presets.isError).not.toBe(true)
+      expect(presets.isError, JSON.stringify(presets)).not.toBe(true)
       expect(presets.structuredContent).toMatchObject({ presets: [{ id: 'standard' }] })
 
       const createdSession = await mcpClient.callTool({
