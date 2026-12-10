@@ -356,6 +356,8 @@ export class OAuthService {
     codeVerifier: string
     resource: string
   }): Promise<TokenResponse> {
+    const codeRecord = this.codes.get(hashToken(input.code))
+    const actorProfileId = codeRecord === undefined ? undefined : principalProfileId(codeRecord.principal)
     const operation = () => this.withCodeExchangeLock(async () => {
       const codeHash = hashToken(input.code)
       const record = this.codes.get(codeHash)
@@ -380,7 +382,7 @@ export class OAuthService {
     })
     return this.audit === undefined
       ? operation()
-      : this.audit.run(undefined, {
+      : this.audit.run(actorProfileId, {
         operation: 'oauth.token.exchange',
         resourceType: 'oauth_client',
         resourceId: input.clientId,
@@ -388,10 +390,13 @@ export class OAuthService {
   }
 
   refresh(input: { refreshToken: string; clientId: string; resource: string }): Promise<TokenResponse> {
+    const grantId = this.refreshIndex.get(hashToken(input.refreshToken))
+    const grant = grantId === undefined ? undefined : this.grants.get(grantId)
+    const actorProfileId = grant === undefined ? undefined : principalProfileId(grant.principal)
     const operation = () => this.refreshInner(input)
     return this.audit === undefined
       ? operation()
-      : this.audit.run(undefined, {
+      : this.audit.run(actorProfileId, {
         operation: 'oauth.token.refresh',
         resourceType: 'oauth_client',
         resourceId: input.clientId,
@@ -477,10 +482,14 @@ export class OAuthService {
   }
 
   revoke(token: string, clientId: string): Promise<void> {
+    const tokenHash = hashToken(token)
+    const grantId = this.accessIndex.get(tokenHash) ?? this.refreshIndex.get(tokenHash)
+    const grant = grantId === undefined ? undefined : this.grants.get(grantId)
+    const actorProfileId = grant === undefined ? undefined : principalProfileId(grant.principal)
     const operation = () => this.revokeInner(token, clientId)
     return this.audit === undefined
       ? operation()
-      : this.audit.run(undefined, {
+      : this.audit.run(actorProfileId, {
         operation: 'oauth.token.revoke',
         resourceType: 'oauth_client',
         resourceId: clientId,
