@@ -96,6 +96,7 @@ describe('project authorization and path isolation', () => {
       sessionIds: [],
       getSessionHeaders: () => [],
       attachSession: async () => {},
+      detachSession: async () => {},
     }
     const ctx = {
       get: (name: string) => name === 'workspaceRegistry'

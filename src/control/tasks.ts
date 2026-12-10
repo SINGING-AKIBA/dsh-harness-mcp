@@ -9,7 +9,7 @@ import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import type { Domain, KvTable } from '@deepseek-ai/dsh-storage-domain'
 import { z } from 'zod'
 import type { AuthorizedProject, ProjectService } from './projects.js'
-import { principalProfileId } from '../oauth/utils.js'
+import { hashToken, principalProfileId } from '../oauth/utils.js'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-session-persistence'
@@ -40,15 +40,27 @@ const taskRecordSchema = z.object({
   finishedAt: z.string().optional(),
   terminalReason: z.string().optional(),
   lastObservedSeq: z.number().int().nonnegative(),
+  requestId: z.string().uuid().optional(),
+  requestFingerprint: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
 })
 
 type TaskRecord = z.infer<typeof taskRecordSchema>
+
+const sessionAccessSchema = z.object({
+  sessionId: z.string().min(1).max(128),
+  principalId: z.string().min(1).max(64),
+  projectId: z.string().min(8).max(128),
+  agentPreset: z.string().min(1).max(128),
+  createdAt: z.string(),
+})
+type SessionAccessRecord = z.infer<typeof sessionAccessSchema>
 
 const taskDomainSpec = defineDomain({
   name: 'harness_mcp_tasks',
   version: 1,
   tables: {
     tasks: domainTable<string, TaskRecord>(taskRecordSchema),
+    sessions: domainTable<string, SessionAccessRecord>(sessionAccessSchema),
   },
 })
 
@@ -144,6 +156,7 @@ export function taskOutcomeFromTurnEnd(reason: TurnEndReason): {
 export class TaskService {
   private domain?: Domain<typeof taskDomainSpec>
   private taskTable?: KvTable<string, TaskRecord>
+  private sessionTable?: KvTable<string, SessionAccessRecord>
   private readonly handles = new Map<string, AgentHandle>()
   private readonly watchGeneration = new Map<string, number>()
   private readonly sessionQueues = new Map<string, Promise<void>>()
@@ -159,10 +172,16 @@ export class TaskService {
     return this.taskTable
   }
 
+  private get sessions(): KvTable<string, SessionAccessRecord> {
+    if (this.sessionTable === undefined) throw new Error('session access storage is not initialized')
+    return this.sessionTable
+  }
+
   /** Open durable task metadata and fail closed on tasks that crossed a process boundary unsettled. */
   async initialize(): Promise<void> {
     this.domain = await this.ctx.storageDomain.open(taskDomainSpec)
     this.taskTable = this.domain.table('tasks')
+    this.sessionTable = this.domain.table('sessions')
     for (const [taskId, record] of [...this.table.entries()]) {
       if (!isActive(record.status)) continue
       const now = new Date().toISOString()
@@ -196,15 +215,21 @@ export class TaskService {
     }
   }
 
-  private async projectHeaders(project: AuthorizedProject): Promise<SessionHeader[]> {
+  private async projectHeaders(peer: PeerScope, project: AuthorizedProject): Promise<SessionHeader[]> {
+    const principalId = principalProfileId(peer.principal)
+    const ownedSessionIds = new Set([...this.sessions.entries()]
+      .filter(([, access]) => access.principalId === principalId && access.projectId === project.projectId)
+      .map(([sessionId]) => sessionId))
+
     if (project.workspace !== undefined) {
       const members = new Set(project.sessionIds)
-      return project.workspace.getSessionHeaders().filter(header => members.has(String(header.id)))
+      return project.workspace.getSessionHeaders().filter(header =>
+        members.has(String(header.id)) && ownedSessionIds.has(String(header.id)))
     }
     const snapshots = await this.ctx.sessionPersistence.list()
     return snapshots
       .map(snapshot => snapshot.header)
-      .filter(header => header.cwd === project.path)
+      .filter(header => header.cwd === project.path && ownedSessionIds.has(String(header.id)))
       .sort((left, right) => right.createdAt - left.createdAt)
   }
 
@@ -219,7 +244,7 @@ export class TaskService {
     } catch {
       throw new TaskServiceError('project_not_found_or_not_authorized')
     }
-    const header = (await this.projectHeaders(project)).find(item => String(item.id) === sessionId)
+    const header = (await this.projectHeaders(peer, project)).find(item => String(item.id) === sessionId)
     if (header === undefined) throw new TaskServiceError('session_not_found_in_project')
     if (header.cwd !== project.path) throw new TaskServiceError('session_project_mismatch')
     return { project, header }
@@ -227,7 +252,7 @@ export class TaskService {
 
   async listSessions(peer: PeerScope, projectId: string, limit = 20): Promise<SessionSummary[]> {
     const project = await this.projects.requireProject(peer, projectId)
-    const headers = await this.projectHeaders(project)
+    const headers = await this.projectHeaders(peer, project)
     return headers.slice(0, limit).map(header => {
       const agent = this.ctx.agents.get(header.id)
       return {
@@ -262,13 +287,25 @@ export class TaskService {
     } catch {
       throw new TaskServiceError('harness_agent_creation_failed')
     }
-    this.handles.set(String(handle.agent.id), handle)
-    return {
-      sessionId: String(handle.agent.id),
-      projectId,
-      agentPreset: preset.id,
-      createdAt: new Date(handle.agent.session.header.createdAt).toISOString(),
+    const createdAt = new Date(handle.agent.session.header.createdAt).toISOString()
+    const sessionKey = String(handle.agent.id)
+    try {
+      await this.sessions.put(sessionKey, {
+        sessionId: sessionKey,
+        principalId: principalProfileId(peer.principal),
+        projectId,
+        agentPreset: preset.id,
+        createdAt,
+      })
+    } catch {
+      if (project.workspace !== undefined) {
+        try { await project.workspace.detachSession(handle.agent.id) } catch { /* preserve the original persistence failure */ }
+      }
+      try { await handle.dispose() } catch { /* the session is not exposed without its access record */ }
+      throw new TaskServiceError('session_access_persistence_failed')
     }
+    this.handles.set(sessionKey, handle)
+    return { sessionId: sessionKey, projectId, agentPreset: preset.id, createdAt }
   }
 
   private async ensureAgent(project: AuthorizedProject, header: SessionHeader): Promise<Agent> {
@@ -379,9 +416,20 @@ export class TaskService {
     return record
   }
 
-  async startTask(peer: PeerScope, projectId: string, sessionId: string, prompt: string): Promise<TaskSummary> {
+  async startTask(peer: PeerScope, projectId: string, sessionId: string, prompt: string, requestId: string): Promise<TaskSummary> {
     const { project, header } = await this.findProjectSession(peer, projectId, sessionId)
     return await this.withSessionLock(sessionId, async () => {
+      const principalId = principalProfileId(peer.principal)
+      const requestFingerprint = hashToken(JSON.stringify({ projectId, sessionId, prompt }))
+      const previousRequest = [...this.table.entries()].find(([, record]) =>
+        record.principalId === principalId && record.requestId === requestId)
+      if (previousRequest !== undefined) {
+        if (previousRequest[1].requestFingerprint !== requestFingerprint) {
+          throw new TaskServiceError('request_id_already_used_for_different_task')
+        }
+        return summary(previousRequest[1])
+      }
+
       const active = [...this.table.entries()].some(([, record]) =>
         record.sessionId === sessionId && isActive(record.status))
       if (active) throw new TaskServiceError('session_already_has_active_task')
@@ -390,7 +438,7 @@ export class TaskService {
       const now = new Date().toISOString()
       const record: TaskRecord = {
         taskId,
-        principalId: principalProfileId(peer.principal),
+        principalId,
         projectId,
         sessionId,
         agentPreset: header.agentPreset ?? '',
@@ -398,6 +446,8 @@ export class TaskService {
         createdAt: now,
         updatedAt: now,
         lastObservedSeq: Number(agent.session.seq),
+        requestId,
+        requestFingerprint,
       }
       await this.table.put(taskId, record)
       try {

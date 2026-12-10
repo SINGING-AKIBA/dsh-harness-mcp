@@ -15,6 +15,7 @@ interface WorkspaceLike {
   readonly sessionIds: readonly string[]
   getSessionHeaders(): readonly SessionHeader[]
   attachSession(sessionId: SessionId): Promise<void>
+  detachSession(sessionId: SessionId): Promise<void>
 }
 
 interface WorkspaceRegistryLike {

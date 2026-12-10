@@ -313,16 +313,17 @@ export function createMcpServer(options: McpServerOptions): McpServer {
           projectId: z.string().min(8).max(128),
           sessionId: z.string().min(1).max(128),
           prompt: z.string().trim().min(1).max(32_000),
+          requestId: z.string().uuid(),
         }),
         outputSchema: taskSchema,
         annotations: writeAnnotations,
         _meta: { securitySchemes: [{ type: 'oauth2', scopes: ['tasks:execute'] }] },
       },
-      async ({ projectId, sessionId, prompt }) => {
+      async ({ projectId, sessionId, prompt, requestId }) => {
         const peer = options.getPeer()
         if (peer === undefined || !options.hasScope(peer, 'tasks:execute')) return insufficientScope()
         try {
-          const result = await options.tasks!.startTask(peer, projectId, sessionId, prompt)
+          const result = await options.tasks!.startTask(peer, projectId, sessionId, prompt, requestId)
           return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }
         } catch (error) {
           return taskError(error)
