@@ -54,7 +54,7 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
     }, auditService)
 
     // Registration is scoped to this plugin and is automatically withdrawn on unload.
-    hostCtx.connection.authentication.register({
+    ctx.connection.authentication.register({
       authenticate: request => oauthService?.authenticate(request),
     })
 
