@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
@@ -33,25 +33,28 @@ export const inject = ['webServer', 'connection', 'connection.authentication', '
  * route itself still uses Harness authenticated admission.
  */
 export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
+  // Typert-backed Harness services must be invoked from the root Host context,
+  // not the Cordis child context owned by this plugin.
+  const hostCtx = ctx[Context.root]
   const requestPeer = new AsyncLocalStorage<PeerScope | undefined>()
   let oauthService: OAuthService | undefined
   let auditService: AuditService | undefined
-  const projectService = config.oauthEnabled ? new ProjectService(ctx, config) : undefined
+  const projectService = config.oauthEnabled ? new ProjectService(hostCtx, config) : undefined
   let taskService: TaskService | undefined
   if (config.oauthEnabled) {
-    auditService = await AuditService.open(ctx)
+    auditService = await AuditService.open(hostCtx)
     const ownedAuditService = auditService
     ctx.effect(() => () => ownedAuditService.dispose(), 'harness-mcp: audit storage')
 
     const publicBaseUrl = normalizePublicBaseUrl(config.publicBaseUrl)
-    oauthService = await OAuthService.open(ctx, {
+    oauthService = await OAuthService.open(hostCtx, {
       publicBaseUrl,
       accessTokenTtlSeconds: config.accessTokenTtlSeconds,
       refreshTokenTtlDays: config.refreshTokenTtlDays,
     }, auditService)
 
     // Registration is scoped to this plugin and is automatically withdrawn on unload.
-    ctx.connection.authentication.register({
+    hostCtx.connection.authentication.register({
       authenticate: request => oauthService?.authenticate(request),
     })
 
@@ -101,13 +104,13 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
       await requestPeer.run(bearerPeer, next)
     })
 
-    for (const route of createOAuthRoutes(ctx, oauthService)) {
+    for (const route of createOAuthRoutes(hostCtx, oauthService)) {
       ctx.effect(() => ctx.webServer.register(route), 'harness-mcp: ' + route.path)
     }
 
     // Publish Agent tools only when the Host has mounted the native runtime.
     const getService = (name: string): unknown =>
-      (ctx as unknown as { get(name: string): unknown }).get(name)
+      (hostCtx as unknown as { get(name: string): unknown }).get(name)
     if (projectService !== undefined
       && getService('agents') !== undefined
       && getService('agentLoop') !== undefined
@@ -116,7 +119,7 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
       && getService('sessionPersistence') !== undefined
       && getService('sessionData') !== undefined
       && getService('fs') !== undefined) {
-      taskService = new TaskService(ctx, projectService)
+      taskService = new TaskService(hostCtx, projectService)
       try {
         await taskService.initialize()
       } catch (error) {
@@ -140,7 +143,7 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
   const handle = toNodeHandler(mcpHandler)
 
   ctx.effect(() => {
-    const disposeRoute = ctx.webServer.register({
+    const disposeRoute = hostCtx.webServer.register({
       kind: 'exact',
       path: '/mcp',
       auth: config.oauthEnabled ? 'required' : 'anonymous',
