@@ -1,0 +1,529 @@
+import { randomUUID } from 'node:crypto'
+import type { Context } from '@deepseek-ai/cordis'
+import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
+import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import type { SessionHeader, TurnEndReason } from '@deepseek-ai/dsh-session'
+import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
+import type { Domain, KvTable } from '@deepseek-ai/dsh-storage-domain'
+import { z } from 'zod'
+import type { AuthorizedProject, ProjectService } from './projects.js'
+import { principalProfileId } from '../oauth/utils.js'
+import type {} from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-agent-preset-registry'
+import type {} from '@deepseek-ai/dsh-session-persistence'
+
+const taskStatusSchema = z.enum([
+  'queued',
+  'running',
+  'waiting_input',
+  'completed',
+  'failed',
+  'cancelled',
+  'interrupted',
+  'unknown',
+])
+
+export type TaskStatus = z.infer<typeof taskStatusSchema>
+
+const taskRecordSchema = z.object({
+  taskId: z.string().uuid(),
+  principalId: z.string().min(1).max(64),
+  projectId: z.string().min(8).max(128),
+  sessionId: z.string().min(1).max(128),
+  agentPreset: z.string().min(1).max(128),
+  status: taskStatusSchema,
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  startedAt: z.string().optional(),
+  finishedAt: z.string().optional(),
+  terminalReason: z.string().optional(),
+  lastObservedSeq: z.number().int().nonnegative(),
+})
+
+type TaskRecord = z.infer<typeof taskRecordSchema>
+
+const taskDomainSpec = defineDomain({
+  name: 'harness_mcp_tasks',
+  version: 1,
+  tables: {
+    tasks: domainTable<string, TaskRecord>(taskRecordSchema),
+  },
+})
+
+const ACTIVE_STATUSES = new Set<TaskStatus>(['queued', 'running', 'waiting_input'])
+
+export class TaskServiceError extends Error {
+  constructor(readonly code: string) {
+    super(code)
+    this.name = 'TaskServiceError'
+  }
+}
+
+export interface AgentPresetSummary {
+  id: string
+  name?: string
+  description?: string
+  broken?: string
+}
+
+export interface SessionSummary {
+  sessionId: string
+  projectId: string
+  agentPreset?: string
+  createdAt: string
+  agentStatus: 'idle' | 'running' | 'not_loaded'
+}
+
+export interface SessionCreated {
+  sessionId: string
+  projectId: string
+  agentPreset: string
+  createdAt: string
+}
+
+export interface TaskSummary {
+  taskId: string
+  projectId: string
+  sessionId: string
+  agentPreset: string
+  status: TaskStatus
+  createdAt: string
+  updatedAt: string
+  startedAt?: string
+  finishedAt?: string
+  terminalReason?: string
+}
+
+function isActive(status: TaskStatus): boolean {
+  return ACTIVE_STATUSES.has(status)
+}
+
+function summary(record: TaskRecord): TaskSummary {
+  return {
+    taskId: record.taskId,
+    projectId: record.projectId,
+    sessionId: record.sessionId,
+    agentPreset: record.agentPreset,
+    status: record.status,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+    ...(record.startedAt === undefined ? {} : { startedAt: record.startedAt }),
+    ...(record.finishedAt === undefined ? {} : { finishedAt: record.finishedAt }),
+    ...(record.terminalReason === undefined ? {} : { terminalReason: record.terminalReason }),
+  }
+}
+
+export function taskOutcomeFromTurnEnd(reason: TurnEndReason): {
+  status: TaskStatus
+  terminalReason: string
+} {
+  switch (reason.kind) {
+    case 'completed':
+    case 'max-tokens':
+      return { status: 'completed', terminalReason: reason.kind }
+    case 'blocked':
+      return { status: 'waiting_input', terminalReason: reason.kind }
+    case 'aborted':
+      return {
+        status: reason.reason.kind === 'user' ? 'cancelled' : 'interrupted',
+        terminalReason: reason.reason.kind,
+      }
+    case 'error':
+      return { status: 'failed', terminalReason: reason.error.code }
+    case 'interrupted':
+    case 'forked':
+      return { status: 'interrupted', terminalReason: reason.kind }
+    default:
+      return { status: 'unknown', terminalReason: 'unrecognized_turn_end' }
+  }
+}
+
+/** Remote orchestration over Harness' public Agent, Session, Workspace and Storage Domain APIs. */
+export class TaskService {
+  private domain?: Domain<typeof taskDomainSpec>
+  private taskTable?: KvTable<string, TaskRecord>
+  private readonly handles = new Map<string, AgentHandle>()
+  private readonly watchGeneration = new Map<string, number>()
+  private readonly sessionQueues = new Map<string, Promise<void>>()
+  private disposed = false
+
+  constructor(
+    private readonly ctx: Context,
+    private readonly projects: ProjectService,
+  ) {}
+
+  private get table(): KvTable<string, TaskRecord> {
+    if (this.taskTable === undefined) throw new Error('task storage is not initialized')
+    return this.taskTable
+  }
+
+  /** Open durable task metadata and fail closed on tasks that crossed a process boundary unsettled. */
+  async initialize(): Promise<void> {
+    this.domain = await this.ctx.storageDomain.open(taskDomainSpec)
+    this.taskTable = this.domain.table('tasks')
+    for (const [taskId, record] of [...this.table.entries()]) {
+      if (!isActive(record.status)) continue
+      const now = new Date().toISOString()
+      await this.table.put(taskId, {
+        ...record,
+        status: 'interrupted',
+        updatedAt: now,
+        finishedAt: now,
+        terminalReason: 'host_restarted_with_unsettled_task',
+      })
+    }
+  }
+
+  async listAgentPresets(): Promise<AgentPresetSummary[]> {
+    return (await this.ctx.agentPresets.list()).map(preset => ({
+      id: preset.id,
+      ...(preset.name === undefined ? {} : { name: preset.name }),
+      ...(preset.description === undefined ? {} : { description: preset.description }),
+      ...(preset.broken === undefined ? {} : { broken: preset.broken }),
+    }))
+  }
+
+  private async resolvePreset(id?: string): Promise<{ id: string }> {
+    try {
+      const preset = await this.ctx.agentPresets.resolve(id)
+      if (preset.broken !== undefined) throw new TaskServiceError('agent_preset_unavailable')
+      return { id: preset.id }
+    } catch (error) {
+      if (error instanceof TaskServiceError) throw error
+      throw new TaskServiceError('agent_preset_not_found_or_unavailable')
+    }
+  }
+
+  private async projectHeaders(project: AuthorizedProject): Promise<SessionHeader[]> {
+    if (project.workspace !== undefined) {
+      const members = new Set(project.sessionIds)
+      return project.workspace.getSessionHeaders().filter(header => members.has(String(header.id)))
+    }
+    const snapshots = await this.ctx.sessionPersistence.list()
+    return snapshots
+      .map(snapshot => snapshot.header)
+      .filter(header => header.cwd === project.path)
+      .sort((left, right) => right.createdAt - left.createdAt)
+  }
+
+  private async findProjectSession(
+    peer: PeerScope,
+    projectId: string,
+    sessionId: string,
+  ): Promise<{ project: AuthorizedProject; header: SessionHeader }> {
+    let project: AuthorizedProject
+    try {
+      project = await this.projects.requireProject(peer, projectId)
+    } catch {
+      throw new TaskServiceError('project_not_found_or_not_authorized')
+    }
+    const header = (await this.projectHeaders(project)).find(item => String(item.id) === sessionId)
+    if (header === undefined) throw new TaskServiceError('session_not_found_in_project')
+    if (header.cwd !== project.path) throw new TaskServiceError('session_project_mismatch')
+    return { project, header }
+  }
+
+  async listSessions(peer: PeerScope, projectId: string, limit = 20): Promise<SessionSummary[]> {
+    const project = await this.projects.requireProject(peer, projectId)
+    const headers = await this.projectHeaders(project)
+    return headers.slice(0, limit).map(header => {
+      const agent = this.ctx.agents.get(header.id)
+      return {
+        sessionId: String(header.id),
+        projectId,
+        ...(header.agentPreset === undefined ? {} : { agentPreset: header.agentPreset }),
+        createdAt: new Date(header.createdAt).toISOString(),
+        agentStatus: agent?.status ?? 'not_loaded',
+      }
+    })
+  }
+
+  async createSession(peer: PeerScope, projectId: string, requestedPreset?: string): Promise<SessionCreated> {
+    let project: AuthorizedProject
+    try {
+      project = await this.projects.requireProject(peer, projectId)
+    } catch {
+      throw new TaskServiceError('project_not_found_or_not_authorized')
+    }
+    const preset = await this.resolvePreset(requestedPreset)
+    const sessionId = SessionId(randomUUID())
+    let handle: AgentHandle
+    try {
+      handle = await this.ctx.agents.create({
+        sessionId,
+        meta: { cwd: project.path, agentPreset: preset.id },
+        setup: async (agentCtx, agent) => {
+          await this.ctx.agentPresets.mount(agentCtx, preset.id)
+          if (project.workspace !== undefined) await project.workspace.attachSession(agent.id)
+        },
+      })
+    } catch {
+      throw new TaskServiceError('harness_agent_creation_failed')
+    }
+    this.handles.set(String(handle.agent.id), handle)
+    return {
+      sessionId: String(handle.agent.id),
+      projectId,
+      agentPreset: preset.id,
+      createdAt: new Date(handle.agent.session.header.createdAt).toISOString(),
+    }
+  }
+
+  private async ensureAgent(project: AuthorizedProject, header: SessionHeader): Promise<Agent> {
+    const id = SessionId(String(header.id))
+    const existing = this.ctx.agents.get(id)
+    if (existing !== undefined) {
+      if (existing.session.header.cwd !== project.path) throw new TaskServiceError('session_project_mismatch')
+      if (existing.session.header.agentPreset === undefined) throw new TaskServiceError('session_missing_agent_preset')
+      return existing
+    }
+    if (header.agentPreset === undefined) throw new TaskServiceError('session_missing_agent_preset')
+    const preset = await this.resolvePreset(header.agentPreset)
+    try {
+      const handle = await this.ctx.agents.resume({
+        resumeSessionId: id,
+        setup: async agentCtx => {
+          await this.ctx.agentPresets.mount(agentCtx, preset.id)
+        },
+      })
+      this.handles.set(String(handle.agent.id), handle)
+      return handle.agent
+    } catch {
+      throw new TaskServiceError('harness_agent_resume_failed')
+    }
+  }
+
+  private async withSessionLock<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.sessionQueues.get(sessionId) ?? Promise.resolve()
+    let release!: () => void
+    const current = new Promise<void>(resolve => { release = resolve })
+    this.sessionQueues.set(sessionId, current)
+    await previous
+    try {
+      return await operation()
+    } finally {
+      release()
+      if (this.sessionQueues.get(sessionId) === current) this.sessionQueues.delete(sessionId)
+    }
+  }
+
+  private async updateTask(taskId: string, patch: Partial<TaskRecord>): Promise<TaskRecord> {
+    return await this.table.update(taskId, current => ({
+      ...current,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    }))
+  }
+
+  private watch(taskId: string, agent: Agent): void {
+    const generation = (this.watchGeneration.get(taskId) ?? 0) + 1
+    this.watchGeneration.set(taskId, generation)
+    void agent.whenIdle().then(async () => {
+      if (this.disposed || this.watchGeneration.get(taskId) !== generation) return
+      await this.observeIdleTask(taskId, agent)
+    }).catch(async () => {
+      if (this.disposed || this.watchGeneration.get(taskId) !== generation) return
+      try {
+        const record = this.table.get(taskId)
+        if (record !== undefined && isActive(record.status)) {
+          await this.updateTask(taskId, {
+            status: 'failed',
+            finishedAt: new Date().toISOString(),
+            terminalReason: 'agent_execution_failed',
+          })
+        }
+      } catch (error) {
+        this.ctx.logger.warn(new Error('harness-mcp: could not persist Agent failure', { cause: error }))
+      }
+    })
+  }
+
+  private async observeIdleTask(taskId: string, agent: Agent): Promise<void> {
+    const record = this.table.get(taskId)
+    if (record === undefined || !isActive(record.status)) return
+    const currentSeq = Number(agent.session.seq)
+    const fromSeq = Math.max(record.lastObservedSeq, currentSeq - 256)
+    const events = await agent.session.readEvents(SessionLogOffset(fromSeq))
+    const ending = [...events].reverse().find(event => event.type === 'turn/end')
+    if (ending === undefined || ending.type !== 'turn/end') {
+      await this.updateTask(taskId, {
+        status: 'unknown',
+        finishedAt: new Date().toISOString(),
+        lastObservedSeq: currentSeq,
+        terminalReason: 'agent_idle_without_turn_end',
+      })
+      return
+    }
+    const outcome = taskOutcomeFromTurnEnd(ending.data.reason)
+    await this.table.update(taskId, current => {
+      if (!isActive(current.status)) return current
+      return {
+        ...current,
+        status: outcome.status,
+        updatedAt: new Date().toISOString(),
+        lastObservedSeq: currentSeq,
+        terminalReason: outcome.terminalReason,
+        ...(outcome.status === 'waiting_input' ? {} : { finishedAt: new Date().toISOString() }),
+      }
+    })
+  }
+
+  private async ownedTask(peer: PeerScope, taskId: string): Promise<TaskRecord> {
+    const record = this.table.get(taskId)
+    if (record === undefined || record.principalId !== principalProfileId(peer.principal)) {
+      throw new TaskServiceError('task_not_found')
+    }
+    await this.findProjectSession(peer, record.projectId, record.sessionId)
+    return record
+  }
+
+  async startTask(peer: PeerScope, projectId: string, sessionId: string, prompt: string): Promise<TaskSummary> {
+    const { project, header } = await this.findProjectSession(peer, projectId, sessionId)
+    return await this.withSessionLock(sessionId, async () => {
+      const active = [...this.table.entries()].some(([, record]) =>
+        record.sessionId === sessionId && isActive(record.status))
+      if (active) throw new TaskServiceError('session_already_has_active_task')
+      const agent = await this.ensureAgent(project, header)
+      const taskId = randomUUID()
+      const now = new Date().toISOString()
+      const record: TaskRecord = {
+        taskId,
+        principalId: principalProfileId(peer.principal),
+        projectId,
+        sessionId,
+        agentPreset: header.agentPreset ?? '',
+        status: 'queued',
+        createdAt: now,
+        updatedAt: now,
+        lastObservedSeq: Number(agent.session.seq),
+      }
+      await this.table.put(taskId, record)
+      try {
+        agent.followup(createUserMessage({
+          content: [{ type: 'text', text: prompt }],
+          source: { kind: 'user' },
+        }))
+      } catch {
+        const failed = await this.updateTask(taskId, {
+          status: 'failed',
+          finishedAt: new Date().toISOString(),
+          terminalReason: 'agent_rejected_task_input',
+        })
+        return summary(failed)
+      }
+      let running: TaskRecord
+      try {
+        running = await this.updateTask(taskId, {
+          status: 'running',
+          startedAt: new Date().toISOString(),
+        })
+      } catch {
+        // The Agent may already be executing. Never tell the caller it is safe to retry.
+        throw new TaskServiceError('task_accepted_but_status_persistence_failed_check_task_history')
+      }
+      this.watch(taskId, agent)
+      return summary(running)
+    })
+  }
+
+  async getTaskStatus(peer: PeerScope, taskId: string): Promise<TaskSummary> {
+    const record = await this.ownedTask(peer, taskId)
+    const agent = this.ctx.agents.get(SessionId(record.sessionId))
+    if (record.status === 'running' && agent?.status === 'idle') await this.observeIdleTask(taskId, agent)
+    const latest = this.table.get(taskId)
+    if (latest === undefined) throw new TaskServiceError('task_not_found')
+    return summary(latest)
+  }
+
+  async sendTaskMessage(peer: PeerScope, taskId: string, message: string): Promise<TaskSummary> {
+    const record = await this.ownedTask(peer, taskId)
+    return await this.withSessionLock(record.sessionId, async () => {
+      const current = await this.ownedTask(peer, taskId)
+      if (!isActive(current.status)) throw new TaskServiceError('task_is_not_accepting_messages')
+      const agent = this.ctx.agents.get(SessionId(current.sessionId))
+      if (agent === undefined) {
+        await this.updateTask(taskId, {
+          status: 'interrupted',
+          finishedAt: new Date().toISOString(),
+          terminalReason: 'live_agent_not_available',
+        })
+        throw new TaskServiceError('task_interrupted_agent_not_available')
+      }
+      try {
+        agent.followup(createUserMessage({
+          content: [{ type: 'text', text: message }],
+          source: { kind: 'user' },
+        }))
+      } catch {
+        throw new TaskServiceError('agent_rejected_followup')
+      }
+      const updated = await this.updateTask(taskId, { status: 'running', terminalReason: 'message_received' })
+      this.watch(taskId, agent)
+      return summary(updated)
+    })
+  }
+
+  async cancelTask(peer: PeerScope, taskId: string): Promise<TaskSummary> {
+    const record = await this.ownedTask(peer, taskId)
+    return await this.withSessionLock(record.sessionId, async () => {
+      const current = await this.ownedTask(peer, taskId)
+      if (!isActive(current.status)) return summary(current)
+      const agent = this.ctx.agents.get(SessionId(current.sessionId))
+      if (agent === undefined) {
+        const interrupted = await this.updateTask(taskId, {
+          status: 'interrupted',
+          finishedAt: new Date().toISOString(),
+          terminalReason: 'live_agent_not_available',
+        })
+        return summary(interrupted)
+      }
+      agent.cancel({ kind: 'user' })
+      try {
+        await agent.whenIdle()
+        await this.observeIdleTask(taskId, agent)
+      } catch {
+        // The cancel request is issued; the terminal record below remains explicit.
+      }
+      let latest = this.table.get(taskId)
+      if (latest !== undefined && isActive(latest.status)) {
+        latest = await this.updateTask(taskId, {
+          status: 'cancelled',
+          finishedAt: new Date().toISOString(),
+          terminalReason: 'cancel_requested',
+        })
+      }
+      if (latest === undefined) throw new TaskServiceError('task_not_found')
+      return summary(latest)
+    })
+  }
+
+  /** Mark unsettled tasks before releasing plugin-owned Agent handles and storage. */
+  async dispose(): Promise<void> {
+    this.disposed = true
+    if (this.taskTable !== undefined) {
+      for (const [taskId, record] of [...this.table.entries()]) {
+        if (!isActive(record.status)) continue
+        try {
+          await this.updateTask(taskId, {
+            status: 'interrupted',
+            finishedAt: new Date().toISOString(),
+            terminalReason: 'mcp_plugin_unloaded',
+          })
+        } catch (error) {
+          this.ctx.logger.warn(new Error('harness-mcp: could not persist task interruption', { cause: error }))
+        }
+      }
+    }
+    const handles = [...this.handles.values()]
+    this.handles.clear()
+    const results = await Promise.allSettled(handles.map(handle => handle.dispose()))
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        this.ctx.logger.warn(new Error('harness-mcp: AgentHandle disposal failed', { cause: result.reason }))
+      }
+    }
+    await this.domain?.close()
+  }
+}

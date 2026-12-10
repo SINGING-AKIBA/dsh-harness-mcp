@@ -6,6 +6,12 @@ export const SUPPORTED_SCOPES = [
   'mcp:health',
   'profile:read',
   'projects:read',
+  'sessions:read',
+  'sessions:write',
+  'tasks:read',
+  'tasks:execute',
+  'tasks:write',
+  'tasks:cancel',
   'offline_access',
 ] as const
 
@@ -65,6 +71,11 @@ function canonicalize(value: unknown): unknown {
 
 export function principalFingerprint(principal: Principal): string {
   return hashToken(JSON.stringify(canonicalize(principal)))
+}
+
+/** Stable non-secret profile identifier shared by OAuth, project and task authorization. */
+export function principalProfileId(principal: Principal): string {
+  return 'dsh-' + principalFingerprint(principal).slice(0, 20)
 }
 
 export function normalizePublicBaseUrl(value: string): string {

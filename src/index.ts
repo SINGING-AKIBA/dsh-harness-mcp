@@ -4,6 +4,9 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-storage-domain'
+import type {} from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-agent-preset-registry'
+import type {} from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-typert-protocol'
 import { toNodeHandler, type NodeIncomingMessageLike } from '@modelcontextprotocol/node'
 import { createMcpHandler } from '@modelcontextprotocol/server'
@@ -13,6 +16,7 @@ import { OAuthService } from './oauth/service.js'
 import { normalizePublicBaseUrl } from './oauth/utils.js'
 import { createMcpServer } from './server.js'
 import { ProjectService } from './control/projects.js'
+import { TaskService } from './control/tasks.js'
 
 export { Config }
 export const name = 'harness-mcp'
@@ -29,6 +33,7 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
   const requestPeer = new AsyncLocalStorage<PeerScope | undefined>()
   let oauthService: OAuthService | undefined
   const projectService = config.oauthEnabled ? new ProjectService(ctx, config) : undefined
+  let taskService: TaskService | undefined
   if (config.oauthEnabled) {
     const publicBaseUrl = normalizePublicBaseUrl(config.publicBaseUrl)
     oauthService = await OAuthService.open(ctx, {
@@ -86,6 +91,25 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
     for (const route of createOAuthRoutes(ctx, oauthService)) {
       ctx.effect(() => ctx.webServer.register(route), 'harness-mcp: ' + route.path)
     }
+
+    // Publish Agent tools only when the Host has mounted the native runtime.
+    const getService = (name: string): unknown =>
+      (ctx as unknown as { get(name: string): unknown }).get(name)
+    if (projectService !== undefined
+      && getService('agents') !== undefined
+      && getService('agentLoop') !== undefined
+      && getService('agentPresets') !== undefined
+      && getService('sessionPersistence') !== undefined) {
+      taskService = new TaskService(ctx, projectService)
+      try {
+        await taskService.initialize()
+      } catch (error) {
+        await taskService.dispose()
+        throw error
+      }
+      const ownedTaskService = taskService
+      ctx.effect(() => () => ownedTaskService.dispose(), 'harness-mcp: task storage')
+    }
   }
 
   const mcpHandler = createMcpHandler(() => createMcpServer({
@@ -94,6 +118,7 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
     hasScope: (peer, scope) => oauthService?.hasScope(peer, scope) ?? false,
     getProfile: peer => oauthService?.getProfile(peer) ?? null,
     ...(projectService === undefined ? {} : { projects: projectService }),
+    ...(taskService === undefined ? {} : { tasks: taskService }),
   }))
   const handle = toNodeHandler(mcpHandler)
 

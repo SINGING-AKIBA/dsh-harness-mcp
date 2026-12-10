@@ -2,8 +2,9 @@ import { realpath, stat } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
+import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import type { Config as PluginConfig } from '../config.js'
-import { principalFingerprint } from '../oauth/utils.js'
+import { principalProfileId } from '../oauth/utils.js'
 
 interface WorkspaceLike {
   readonly id: string
@@ -12,6 +13,8 @@ interface WorkspaceLike {
   readonly createdAt: string
   readonly updatedAt: string
   readonly sessionIds: readonly string[]
+  getSessionHeaders(): readonly SessionHeader[]
+  attachSession(sessionId: SessionId): Promise<void>
 }
 
 interface WorkspaceRegistryLike {
@@ -132,7 +135,7 @@ export class ProjectService {
   }
 
   private profileId(peer: PeerScope): string {
-    return 'dsh-' + principalFingerprint(peer.principal).slice(0, 20)
+    return principalProfileId(peer.principal)
   }
 
   private canAccess(peer: PeerScope, projectId: string): boolean {
