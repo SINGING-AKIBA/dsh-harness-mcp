@@ -36,6 +36,13 @@ MCP 服务可以读取项目数据、创建 Agent 任务并触发工具执行，
   校验的 callback origin，因为浏览器会跨 302 redirect 检查 form-action。不得
   使用 `*` 或全局 callback 白名单；其他 CSP 指令保持不变。
 
+浏览器兼容性验证（2026-12-11）：
+
+- Edge 158.0.4370.61 与 Chrome 161.0.8198.0 均通过真实登录身份和标准 Consent 按钮完成授权。
+- 两个浏览器均成功完成 Authorization Code 回调、Token 兑换、MCP initialize 和真实 Agent 任务。
+- 此记录是人工浏览器验收证据；自动化 OAuth 回归测试仍单独运行，不能互相替代。
+- 浏览器版本和人工验收结果不构成对未声明浏览器或不受支持 Node.js 运行时的兼容性承诺。
+
 身份边界：
 
 - 授权页复用 Harness ConnectionAuthentication 中已经登录的 Peer，不创建本地密码或平行账号。
