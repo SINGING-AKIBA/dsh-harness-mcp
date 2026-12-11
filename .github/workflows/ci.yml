@@ -3,8 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
+  # Validate PRs regardless of their target branch. Feature-to-feature PRs
+  # (for example, a fix stacked on the issue foundation branch) must not skip CI.
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read
