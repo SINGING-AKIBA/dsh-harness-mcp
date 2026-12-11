@@ -49,6 +49,8 @@ export interface AuthorizationRequest {
 export interface AuthorizationConsent {
   consentId: string
   clientName: string
+  /** Exact origin of the registered callback; allowed as the form's redirect target. */
+  redirectOrigin: string
   scopes: string[]
 }
 
@@ -299,7 +301,12 @@ export class OAuthService {
       expiresAt: Date.now() + 10 * 60_000,
     }
     await this.consents.put(consentId, consent)
-    return { consentId, clientName: client.clientName, scopes }
+    return {
+      consentId,
+      clientName: client.clientName,
+      redirectOrigin: new URL(consent.redirectUri).origin,
+      scopes,
+    }
   }
 
   approveAuthorization(consentId: string, principal: Principal, approved: boolean): Promise<string> {

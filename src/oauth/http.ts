@@ -17,12 +17,20 @@ function sendJson(res: ServerResponse, status: number, value: unknown): void {
   res.end(JSON.stringify(value))
 }
 
-function sendHtml(res: ServerResponse, status: number, html: string): void {
+function sendHtml(res: ServerResponse, status: number, html: string, formActionOrigin?: string): void {
+  const formAction = formActionOrigin === undefined ? "'self'" : `'self' ${formActionOrigin}`
   res.writeHead(status, {
     'content-type': 'text/html; charset=utf-8',
     'cache-control': 'no-store',
-    'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
-    'referrer-policy': 'no-referrer',
+    // The form itself posts to this origin, then the 302 navigates to the
+    // registered client callback. CSP checks form-action across that redirect,
+    // so allow exactly the validated callback origin (never a wildcard).
+    'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; form-action ${formAction}; base-uri 'none'; frame-ancestors 'none'`,
+    // Chromium sends a form POST's Origin as null when the document policy is
+    // no-referrer; Harness's Host/Origin fence correctly rejects that. Keep
+    // cross-origin referrers suppressed while preserving the real same-origin
+    // Origin for the consent form.
+    'referrer-policy': 'same-origin',
     'x-content-type-options': 'nosniff',
     'x-frame-options': 'DENY',
   })
@@ -205,7 +213,7 @@ export function createOAuthRoutes(ctx: Context, service: OAuthService) {
               resource: params.get('resource') ?? '',
               scope: params.get('scope') ?? '',
             }, peer.principal)
-            sendHtml(res, 200, renderConsentPage(consent))
+            sendHtml(res, 200, renderConsentPage(consent), consent.redirectOrigin)
             return
           }
 
