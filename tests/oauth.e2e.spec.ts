@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { realpath, writeFile } from 'node:fs/promises'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import AgentDefaultModel from '@deepseek-ai/dsh-agent-default-model'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
@@ -15,6 +15,7 @@ import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import * as SessionPersistenceJsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import type {} from '@deepseek-ai/dsh-tool-present'
+import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
 import HarnessMcp from '../src/index.js'
 import { createTestHost, type TestHost } from './support.js'
 
@@ -45,6 +46,83 @@ async function postForm(origin: string, path: string, values: Record<string, str
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams(values),
+    redirect: 'manual',
+  })
+}
+
+const testRedirectUri = 'http://127.0.0.1:32123/oauth/callback'
+
+type ConsentFixture = {
+  clientId: string
+  redirectUri: string
+  verifier: string
+  state: string
+  response: Response
+  html: string
+  consentId: string
+}
+
+async function registerClient(origin: string, name: string): Promise<string> {
+  const registration = await fetch(origin + '/oauth/register', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      client_name: name,
+      redirect_uris: [testRedirectUri],
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+      token_endpoint_auth_method: 'none',
+    }),
+  })
+  expect(registration.status).toBe(201)
+  const body = await registration.json() as { client_id: string }
+  return body.client_id
+}
+
+async function startConsent(origin: string, scope = 'mcp:health'): Promise<ConsentFixture> {
+  const clientId = await registerClient(origin, 'consent fixture')
+  const verifier = randomBytes(32).toString('base64url')
+  const challenge = createHash('sha256').update(verifier).digest('base64url')
+  const state = 'state-' + randomUUID()
+  const authorize = new URL(origin + '/oauth/authorize')
+  authorize.searchParams.set('response_type', 'code')
+  authorize.searchParams.set('client_id', clientId)
+  authorize.searchParams.set('redirect_uri', testRedirectUri)
+  authorize.searchParams.set('scope', scope)
+  authorize.searchParams.set('state', state)
+  authorize.searchParams.set('code_challenge', challenge)
+  authorize.searchParams.set('code_challenge_method', 'S256')
+  authorize.searchParams.set('resource', origin + '/mcp')
+  const response = await fetch(authorize, { headers: { 'x-test-login': 'allow' } })
+  const html = await response.text()
+  const consentId = /name="consent_id" value="([^"]+)"/.exec(html)?.[1]
+  expect(consentId).toBeTruthy()
+  return { clientId, redirectUri: testRedirectUri, verifier, state, response, html, consentId: consentId! }
+}
+
+type ConsentPostOptions = {
+  /** Override the request's Origin; the default is the Host origin. */
+  origin?: string
+  /** Identity headers; the default is the owner test login. */
+  identityHeaders?: Record<string, string>
+  secFetchSite?: string
+}
+
+async function postConsent(
+  origin: string,
+  consentId: string,
+  decision: 'approve' | 'deny',
+  options: ConsentPostOptions = {},
+): Promise<Response> {
+  return fetch(origin + '/oauth/authorize', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/x-www-form-urlencoded',
+      origin: options.origin ?? origin,
+      'sec-fetch-site': options.secFetchSite ?? 'same-origin',
+      ...(options.identityHeaders ?? { 'x-test-login': 'allow' }),
+    },
+    body: new URLSearchParams({ consent_id: consentId, decision }),
     redirect: 'manual',
   })
 }
@@ -88,6 +166,12 @@ describe('OAuth 2.1 authorization code + PKCE', () => {
     const browserPeer = host.ctx.connection.createPeer({ principal: { kind: 'owner' } })
     host.ctx.connection.authentication.register({
       authenticate: request => testHeader(request, 'x-test-login') === 'allow' ? browserPeer : undefined,
+    })
+    const otherPeer = host.ctx.connection.createPeer({
+      principal: { kind: 'owner', testIdentity: 'other' } as Principal,
+    })
+    host.ctx.connection.authentication.register({
+      authenticate: request => testHeader(request, 'x-test-other') === 'allow' ? otherPeer : undefined,
     })
     await host.ctx.plugin(HarnessMcp, {
       oauthEnabled: true,
@@ -353,5 +437,144 @@ describe('OAuth 2.1 authorization code + PKCE', () => {
     })
     expect(rejected.status).toBe(401)
     expect(rejected.headers.get('www-authenticate')).toContain('resource_metadata=')
+  })
+
+  it('serves a standard consent page with the same-origin referrer policy and strict CSP', async () => {
+    const consent = await startConsent(host.origin)
+    expect(consent.response.status).toBe(200)
+    expect(consent.response.headers.get('content-type')).toContain('text/html')
+    expect(consent.response.headers.get('referrer-policy')).toBe('same-origin')
+    const csp = consent.response.headers.get('content-security-policy') ?? ''
+    expect(csp).toContain("default-src 'none'")
+    expect(csp).toContain(`form-action 'self' ${new URL(consent.redirectUri).origin}`)
+    expect(csp).not.toContain('form-action *')
+    expect(csp).toContain("frame-ancestors 'none'")
+    expect(csp).not.toContain('sandbox')
+    expect(consent.html).toContain('<form method="post" action="/oauth/authorize">')
+  })
+
+  it('accepts a standard same-origin HTML form approval and keeps PKCE working', async () => {
+    const consent = await startConsent(host.origin)
+    const response = await postConsent(host.origin, consent.consentId, 'approve')
+    expect(response.status).toBe(302)
+    const location = new URL(response.headers.get('location') ?? '')
+    expect(location.searchParams.get('state')).toBe(consent.state)
+    expect(location.searchParams.get('iss')).toBe(host.origin)
+    const code = location.searchParams.get('code')
+    expect(code).toBeTruthy()
+
+    const tokenResponse = await postForm(host.origin, '/oauth/token', {
+      grant_type: 'authorization_code',
+      client_id: consent.clientId,
+      redirect_uri: consent.redirectUri,
+      code: code ?? '',
+      code_verifier: consent.verifier,
+      resource: host.origin + '/mcp',
+    })
+    expect(tokenResponse.status).toBe(200)
+    const token = await tokenResponse.json() as { token_type: string; access_token: string }
+    expect(token.token_type).toBe('Bearer')
+    expect(token.access_token).toBeTruthy()
+  })
+
+  it('accepts a standard same-origin HTML form denial', async () => {
+    const consent = await startConsent(host.origin)
+    const response = await postConsent(host.origin, consent.consentId, 'deny')
+    expect(response.status).toBe(302)
+    const location = new URL(response.headers.get('location') ?? '')
+    expect(location.searchParams.get('error')).toBe('access_denied')
+    expect(location.searchParams.get('state')).toBe(consent.state)
+    expect(location.searchParams.get('code')).toBeNull()
+  })
+
+  it('rejects approval from a different Harness identity', async () => {
+    const consent = await startConsent(host.origin)
+    const response = await postConsent(host.origin, consent.consentId, 'approve', {
+      identityHeaders: { 'x-test-other': 'allow' },
+    })
+    expect(response.status).toBe(400)
+    const body = await response.json() as { error: string }
+    expect(body.error).toBe('access_denied')
+  })
+
+  it('rejects Origin null at the Host/Origin fence', async () => {
+    const consent = await startConsent(host.origin)
+    const response = await postConsent(host.origin, consent.consentId, 'approve', { origin: 'null' })
+    expect(response.status).toBe(403)
+    expect(await response.text()).toBe('forbidden')
+  })
+
+  it('rejects a cross-site approval request', async () => {
+    const consent = await startConsent(host.origin)
+    const response = await postConsent(host.origin, consent.consentId, 'approve', {
+      origin: 'https://evil.example',
+      secFetchSite: 'cross-site',
+    })
+    expect(response.status).toBe(403)
+  })
+
+  it('does not allow the same consent to be reused', async () => {
+    const consent = await startConsent(host.origin)
+    const first = await postConsent(host.origin, consent.consentId, 'approve')
+    expect(first.status).toBe(302)
+    const second = await postConsent(host.origin, consent.consentId, 'approve')
+    expect(second.status).toBe(400)
+    const body = await second.json() as { error: string }
+    expect(body.error).toBe('invalid_request')
+  })
+
+  it('requires the registered redirect URI for an authorization request', async () => {
+    const clientId = await registerClient(host.origin, 'wrong redirect client')
+    const verifier = randomBytes(32).toString('base64url')
+    const challenge = createHash('sha256').update(verifier).digest('base64url')
+    const authorize = new URL(host.origin + '/oauth/authorize')
+    authorize.searchParams.set('response_type', 'code')
+    authorize.searchParams.set('client_id', clientId)
+    authorize.searchParams.set('redirect_uri', 'http://127.0.0.1:32123/not-registered')
+    authorize.searchParams.set('scope', 'mcp:health')
+    authorize.searchParams.set('state', 'state-' + randomUUID())
+    authorize.searchParams.set('code_challenge', challenge)
+    authorize.searchParams.set('code_challenge_method', 'S256')
+    authorize.searchParams.set('resource', host.origin + '/mcp')
+
+    const response = await fetch(authorize, { headers: { 'x-test-login': 'allow' } })
+    expect(response.status).toBe(400)
+    const body = await response.json() as { error: string }
+    expect(body.error).toBe('invalid_request')
+  })
+
+  it('rejects a token exchange with the wrong PKCE verifier', async () => {
+    const consent = await startConsent(host.origin)
+    const approval = await postConsent(host.origin, consent.consentId, 'approve')
+    expect(approval.status).toBe(302)
+    const code = new URL(approval.headers.get('location') ?? '').searchParams.get('code')
+    expect(code).toBeTruthy()
+
+    const tokenResponse = await postForm(host.origin, '/oauth/token', {
+      grant_type: 'authorization_code',
+      client_id: consent.clientId,
+      redirect_uri: consent.redirectUri,
+      code: code ?? '',
+      code_verifier: randomBytes(32).toString('base64url'),
+      resource: host.origin + '/mcp',
+    })
+    expect(tokenResponse.status).toBe(400)
+    const body = await tokenResponse.json() as { error: string }
+    expect(body.error).toBe('invalid_grant')
+  })
+
+  it('rejects an expired consent', async () => {
+    const consent = await startConsent(host.origin)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.now() + 11 * 60_000)
+      const response = await postConsent(host.origin, consent.consentId, 'approve')
+      expect(response.status).toBe(400)
+      const body = await response.json() as { error: string; error_description?: string }
+      expect(body.error).toBe('invalid_request')
+      expect(body.error_description).toContain('expired')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
