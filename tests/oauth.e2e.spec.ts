@@ -210,6 +210,9 @@ describe('OAuth 2.1 authorization code + PKCE', () => {
     const challenge = await fetch(host.origin + '/mcp', { headers: { accept: 'text/event-stream' } })
     expect(challenge.status).toBe(401)
     expect(challenge.headers.get('www-authenticate')).toContain('resource_metadata=')
+    expect(challenge.headers.get('www-authenticate')).toContain(
+      'scope="mcp:health profile:read projects:read sessions:read sessions:write tasks:read tasks:execute tasks:write tasks:cancel artifacts:read offline_access"',
+    )
 
     // A valid Harness browser cookie must not substitute for the MCP OAuth grant.
     const browserOnly = await fetch(host.origin + '/mcp', {

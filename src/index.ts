@@ -15,7 +15,7 @@ import { createMcpHandler } from '@modelcontextprotocol/server'
 import { Config, type Config as PluginConfig } from './config.js'
 import { createOAuthRoutes } from './oauth/http.js'
 import { OAuthService } from './oauth/service.js'
-import { normalizePublicBaseUrl } from './oauth/utils.js'
+import { normalizePublicBaseUrl, SUPPORTED_SCOPES } from './oauth/utils.js'
 import { createMcpServer } from './server.js'
 import { ProjectService } from './control/projects.js'
 import { AuditService } from './audit.js'
@@ -24,6 +24,9 @@ import { TaskService } from './control/tasks.js'
 export { Config }
 export const name = 'harness-mcp'
 export const inject = ['webServer', 'connection', 'connection.authentication', 'storageDomain']
+// Advertise the full tool scope set so clients that select OAuth scopes from
+// the unauthenticated challenge request the complete plugin permission set.
+const SCOPE_CHALLENGE = SUPPORTED_SCOPES.join(' ')
 
 /**
  * Mount the remote MCP endpoint on the existing Harness WebServer.
@@ -95,7 +98,7 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
           resourceId: '/mcp',
         }, 'missing_or_invalid_bearer')
         response.writeHead(401, {
-          'www-authenticate': 'Bearer resource_metadata="' + resourceMetadataUrl + '", scope="mcp:health"',
+          'www-authenticate': 'Bearer resource_metadata="' + resourceMetadataUrl + '", scope="' + SCOPE_CHALLENGE + '"',
           'cache-control': 'no-store',
         })
         response.end('Unauthorized')
@@ -152,7 +155,7 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
         if (config.oauthEnabled && admittedPeer === undefined) {
           const metadataUrl = normalizePublicBaseUrl(config.publicBaseUrl) + '/.well-known/oauth-protected-resource/mcp'
           res.writeHead(401, {
-            'www-authenticate': 'Bearer resource_metadata="' + metadataUrl + '", scope="mcp:health"',
+            'www-authenticate': 'Bearer resource_metadata="' + metadataUrl + '", scope="' + SCOPE_CHALLENGE + '"',
             'cache-control': 'no-store',
           })
           res.end('Unauthorized')
