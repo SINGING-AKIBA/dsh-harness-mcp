@@ -1,0 +1,39 @@
+{
+  "name": "dsh-harness",
+  "version": "0.1.0",
+  "description": "Connect ChatGPT to a DeepSeek Harness host for project inspection, session management, and real Agent task execution.",
+  "author": {
+    "name": "SINGING-AKIBA",
+    "url": "https://github.com/SINGING-AKIBA"
+  },
+  "homepage": "https://github.com/SINGING-AKIBA/dsh-harness-mcp",
+  "repository": "https://github.com/SINGING-AKIBA/dsh-harness-mcp",
+  "keywords": [
+    "deepseek",
+    "harness",
+    "mcp",
+    "agent",
+    "automation",
+    "coding"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "DSH Harness",
+    "shortDescription": "DeepSeek Harness Agent control",
+    "longDescription": "Inspect registered DeepSeek Harness projects, manage Sessions, start and monitor real coding Agent tasks, and read their delivered files over MCP.",
+    "developerName": "SINGING-AKIBA",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/SINGING-AKIBA/dsh-harness-mcp",
+    "defaultPrompt": [
+      "List my DeepSeek Harness projects and summarize their Sessions.",
+      "Start a coding task in a DeepSeek Harness project and report the result."
+    ],
+    "brandColor": "#0F5132"
+  }
+}

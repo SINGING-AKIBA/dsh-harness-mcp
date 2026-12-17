@@ -1,0 +1,5 @@
+# Dependency lifecycle scripts are denied unless explicitly reviewed.
+# Koffi ships platform-specific prebuilt binaries; its install script is a
+# source-build fallback. Keep that fallback disabled in CI and normal installs.
+allowBuilds:
+  koffi: false
