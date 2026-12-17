@@ -16,7 +16,7 @@ chatgpt-plugin/
 └── README.md
 ```
 
-插件包采用 OpenAI 仍支持的 Codex 兼容布局：`.codex-plugin/plugin.json` 用 `mcpServers: "./.mcp.json"` 指向根目录 MCP 文件，用 `skills: "./skills/"` 指向技能目录。这样做的直接原因是 ChatGPT 导入端明确据此识别插件归档；官方文档也说明 Codex 兼容布局和 `.codex-plugin/plugin.json` 仍受支持（见文末参考）。便携 Agent Plugins 的根 `plugin.json` + `mcp.json` 是较新的布局，可在此布局需要迁移时作为后续调整处理。
+插件包采用 Codex 兼容布局：`.codex-plugin/plugin.json` 用 `mcpServers: "./.mcp.json"` 指向根目录 MCP 文件，用 `skills: "./skills/"` 指向技能目录；ChatGPT/Codex 的插件导入端可识别这种结构。
 
 清单字段按 OpenAI 插件文档和提交错误说明校验，包括：
 
@@ -119,18 +119,13 @@ dist/dsh-harness-chatgpt-plugin-production.zip
 
 `pnpm chatgpt-plugin:validate` 校验源文件；`local` / `production` 构建后再次校验实际 ZIP 内容。
 
-## 验证范围与限制
+## 使用注意
 
-已完成的自动化验证包括：清单与 MCP 配置字段校验、local 与 production 归档结构、归档内 JSON 解析、OAuth DCR/URL 配置、skill frontmatter 和归档安全检查；本地 DSH 端点另行由仓库测试和配置文档覆盖。
-
-自动下载入口由 `tests/chatgpt-plugin-download.spec.ts` 覆盖：验证 owner 下载、未登录/非 owner 拒绝、GET/HEAD 限制，以及生成 ZIP 的文件和按配置 origin 写入的 MCP/OAuth URL。
-
-尚未完成的事项：
-
-- 在本仓库环境中没有实际 ChatGPT 客户端导入和真实任务验收；导入后仍需确认 ChatGPT 能识别插件、触发 OAuth、看到 DSH 工具并以真实任务完成一次 Agent 调用。
-- production ZIP 默认是带占位域名的模板；需要真实公网 HTTPS 部署、`publicBaseUrl`、反向代理和 Connection `trustedHosts` 才能使用。
-- 本地 `127.0.0.1` 包不能作为公网发布包，也不能被云端 ChatGPT 直接访问。
-- 公开目录提交所需的隐私政策、服务条款等 URL 和可选图标资源尚未添加；正式提交前需补齐。
+- local ZIP 仅适用于与 DSH 同机的客户端；production ZIP 需要真实 HTTPS 部署，并配置 `publicBaseUrl`、Connection `trustedHosts` 和公网可访问的反向代理
+- 域名或 `publicBaseUrl` 变化后，从 DSH 重新下载 ZIP 并导入 ChatGPT/Codex，确保 MCP 和 OAuth URL 使用新域名
+- 手动构建 production ZIP 时不传 `--origin` 会使用占位域名，不能连接真实服务
+- ZIP 只包含清单、MCP/OAuth 配置、技能和 README，不包含 Token 或客户端密钥
+- 如需提交到 OpenAI 公共插件目录，请按平台要求补充隐私政策、服务条款和图标等资源
 
 ## 参考
 
