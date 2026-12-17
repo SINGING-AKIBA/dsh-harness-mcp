@@ -1,0 +1,36 @@
+{
+  "mcpServers": {
+    "dsh-harness": {
+      "type": "http",
+      "url": "http://127.0.0.1:3080/mcp",
+      "oauth_resource": "http://127.0.0.1:3080/mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "authorizationUrl": "http://127.0.0.1:3080/oauth/authorize",
+            "tokenUrl": "http://127.0.0.1:3080/oauth/token",
+            "registrationUrl": "http://127.0.0.1:3080/oauth/register",
+            "client": {
+              "mode": "dcr"
+            },
+            "resource": "http://127.0.0.1:3080/mcp",
+            "baseScopes": [
+              "mcp:health",
+              "profile:read",
+              "projects:read",
+              "sessions:read",
+              "sessions:write",
+              "tasks:read",
+              "tasks:execute",
+              "tasks:write",
+              "tasks:cancel",
+              "artifacts:read",
+              "offline_access"
+            ]
+          }
+        }
+      }
+    }
+  }
+}
