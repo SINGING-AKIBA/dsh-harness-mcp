@@ -54,6 +54,42 @@ chatgpt-plugin/
 
 local 配置使用 loopback HTTP，仅适用于与 DSH 同机的客户端；ChatGPT 云端或远程客户端无法访问 `127.0.0.1`。production 配置使用 HTTPS 占位域名，正式使用前必须替换成实际部署 origin，并同步配置 DSH Profile 的 `publicBaseUrl` 和 Connection `trustedHosts`。公网使用还应有 HTTPS 反向代理。
 
+## 从 DSH 下载自动生成的 ZIP
+
+当 DSH Profile 配置了：
+
+```yaml
+oauthEnabled: true
+publicBaseUrl: https://你的域名
+```
+
+并重启 DSH 后，Harness owner 登录同域 Web UI，即可直接下载按当前部署域名生成的 ChatGPT 插件包：
+
+```text
+GET https://你的域名/harness-mcp/chatgpt-plugin.zip
+```
+
+下载入口由 `harness-mcp` 插件自身提供，不需要运行打包脚本。它在请求时读取当前插件的 `publicBaseUrl`，生成包含以下文件的 ZIP：
+
+```text
+.codex-plugin/plugin.json
+.mcp.json
+README.md
+skills/dsh-agent/SKILL.md
+```
+
+生成的 `.mcp.json` 中，MCP URL、OAuth authorization/token/registration URL 和 resource 全部指向当前 `publicBaseUrl`，不包含仓库占位域名或任何凭据。其他用户部署自己的 DSH 并设置自己的 `publicBaseUrl` 后，下载到的就是自己域名的 ZIP。
+
+权限和响应约定：
+
+- 只允许 Harness owner 的已登录浏览器会话下载；未登录返回 401，已登录但不是 owner 返回 403
+- 只接受 GET/HEAD；其他方法返回 405
+- OAuth 未启用时 owner 请求返回 503（`oauth_disabled`）
+- 模板损坏或生成失败时返回 500（`archive_generation_failed`），不返回宿主路径
+- 成功响应为 `application/zip`、`Content-Disposition: attachment; filename="dsh-harness-chatgpt-plugin.zip"`、`Cache-Control: no-store`
+
+公网访问该入口需要通过部署的 HTTPS 映射/反向代理把 `/harness-mcp/` 路径转发到 DSH。修改 `publicBaseUrl` 或更新插件后，重新登录并下载一次即可得到最新的 ZIP。
+
 ## 构建与校验
 
 ```powershell
@@ -86,6 +122,8 @@ dist/dsh-harness-chatgpt-plugin-production.zip
 ## 验证范围与限制
 
 已完成的自动化验证包括：清单与 MCP 配置字段校验、local 与 production 归档结构、归档内 JSON 解析、OAuth DCR/URL 配置、skill frontmatter 和归档安全检查；本地 DSH 端点另行由仓库测试和配置文档覆盖。
+
+自动下载入口由 `tests/chatgpt-plugin-download.spec.ts` 覆盖：验证 owner 下载、未登录/非 owner 拒绝、GET/HEAD 限制，以及生成 ZIP 的文件和按配置 origin 写入的 MCP/OAuth URL。
 
 尚未完成的事项：
 

@@ -2,6 +2,14 @@
 
 This package connects ChatGPT or Codex to a running DeepSeek Harness host through its remote MCP endpoint. The ZIP contains plugin metadata, MCP connection settings, and a workflow skill; it does not contain the DSH runtime.
 
+## Download from the running Harness instance
+
+When the DSH plugin runs with OAuth enabled, the Harness owner can download a freshly generated archive for the deployment's configured `publicBaseUrl`:
+
+`https://<publicBaseUrl>/harness-mcp/chatgpt-plugin.zip`
+
+Sign in to the Harness Web UI at that origin first. The endpoint is owner-only, uses GET/HEAD, and builds the MCP URL and OAuth endpoints from the live `publicBaseUrl`; no secret is included.
+
 ## Package layout
 
 ```text

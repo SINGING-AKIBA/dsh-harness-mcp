@@ -16,6 +16,7 @@ import { Config, type Config as PluginConfig } from './config.js'
 import { createOAuthRoutes } from './oauth/http.js'
 import { OAuthService } from './oauth/service.js'
 import { normalizePublicBaseUrl, SUPPORTED_SCOPES } from './oauth/utils.js'
+import { buildChatGPTPluginArchive } from './chatgpt-plugin-export.js'
 import { createMcpServer } from './server.js'
 import { ProjectService } from './control/projects.js'
 import { AuditService } from './audit.js'
@@ -27,6 +28,18 @@ export const inject = ['webServer', 'connection', 'connection.authentication', '
 // Advertise the full tool scope set so clients that select OAuth scopes from
 // the unauthenticated challenge request the complete plugin permission set.
 const SCOPE_CHALLENGE = SUPPORTED_SCOPES.join(' ')
+const CHATGPT_PLUGIN_ARCHIVE_PATH = '/harness-mcp/chatgpt-plugin.zip'
+
+function errorResponse(status: number, error: string): Response {
+  return new Response(JSON.stringify({ error }), {
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    },
+  })
+}
 
 /**
  * Mount the remote MCP endpoint on the existing Harness WebServer.
@@ -179,6 +192,31 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
       await mcpHandler.close()
     }
   }, 'harness-mcp: route')
+
+  ctx.effect(() => hostCtx.webServer.register({
+    kind: 'exact',
+    path: CHATGPT_PLUGIN_ARCHIVE_PATH,
+    auth: 'required',
+    resource: async (_request, peer) => {
+      if (peer?.principal.kind !== 'owner') return errorResponse(403, 'owner_required')
+      if (!config.oauthEnabled) return errorResponse(503, 'oauth_disabled')
+      try {
+        const archive = await buildChatGPTPluginArchive(config.publicBaseUrl)
+        return new Response(Buffer.from(archive), {
+          status: 200,
+          headers: {
+            'content-type': 'application/zip',
+            'content-disposition': 'attachment; filename="dsh-harness-chatgpt-plugin.zip"',
+            'cache-control': 'no-store',
+            'x-content-type-options': 'nosniff',
+          },
+        })
+      } catch (error) {
+        ctx.logger.warn(new Error('harness-mcp: ChatGPT plugin archive generation failed', { cause: error }))
+        return errorResponse(500, 'archive_generation_failed')
+      }
+    },
+  }), 'harness-mcp: ChatGPT plugin archive download')
 }
 
 const plugin = { name, inject, Config, apply }
