@@ -113,12 +113,17 @@ async function verifyProjectPath(path: string): Promise<PathCheck> {
  * records.
  */
 export class ProjectService {
-  private readonly registry: WorkspaceRegistryLike | undefined
+  private readonly ctx: Context
   private readonly allowlist: PluginConfig['projectAllowlist']
   private readonly accessByProfile = new Map<string, Set<string>>()
 
+  /** Resolve per call because the optional registry can mount after plugin startup. */
+  private get registry(): WorkspaceRegistryLike | undefined {
+    return service<WorkspaceRegistryLike>(this.ctx, 'workspaceRegistry')
+  }
+
   constructor(ctx: Context, config: Pick<PluginConfig, 'projectAllowlist' | 'projectAccess'>) {
-    this.registry = service<WorkspaceRegistryLike>(ctx, 'workspaceRegistry')
+    this.ctx = ctx
     this.allowlist = config.projectAllowlist
     for (const entry of this.allowlist) {
       if (!safeProjectId(entry.id)) throw new Error('harness-mcp: projectAllowlist contains an invalid project id')

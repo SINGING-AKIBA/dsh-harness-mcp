@@ -51,6 +51,18 @@ Bundle 会将插件行插入目标 Profile。仓库为公开 GitHub 仓库，通
 
 OAuth 配置和部署步骤见 [配置与部署](./docs/configuration.md)。 ChatGPT 自定义 MCP 的套餐/工作区资格也在该文档中说明；当前 OpenAI 帮助文档列出 Business、Enterprise/Edu 网页版支持。
 
+## ChatGPT 插件包
+
+仓库内的 `chatgpt-plugin/` 是可导入的 ChatGPT/Codex 插件包（`.codex-plugin/plugin.json`、`.mcp.json`、`skills/dsh-agent/SKILL.md`）。构建和导入说明见 [ChatGPT 插件包](./docs/chatgpt-plugin.md)：
+
+    pnpm chatgpt-plugin:validate
+    pnpm chatgpt-plugin:local
+    pnpm chatgpt-plugin:production -- --origin https://harness.example.com
+
+构建生成 `dist/dsh-harness-chatgpt-plugin-local.zip` 和 `dist/dsh-harness-chatgpt-plugin-production.zip`。本地包只能连接同机 `127.0.0.1:3080` 的 DSH；公网使用前必须部署 HTTPS、配置 `publicBaseUrl` 和 Connection `trustedHosts`，并在实际 ChatGPT 客户端完成导入和任务验收。
+
+配置 `oauthEnabled: true` 和本部署的 `publicBaseUrl` 后，也可以用 owner 登录 Harness Web UI，访问 `https://<publicBaseUrl>/harness-mcp/chatgpt-plugin.zip`，由 `harness-mcp` 插件按当前域名即时生成并下载自己的 ChatGPT 插件 ZIP；未登录返回 401，非 owner 返回 403。每个部署只需下载自己的 ZIP。
+
 ## 当前安全状态
 
 OAuth 默认关闭。启用时必须配置 publicBaseUrl 和 Host Connection trustedHosts，并使用 HTTPS。当前已通过真实 Cordis Host / Agent / Session 集成测试，覆盖任务执行、日志、幂等、跨主体隔离、取消、重启恢复和产物路径边界；但生产 Harness Profile 登录、真实工具/审批策略及 ChatGPT 网页端到端验收尚未完成，因此目前仍不能作为已验收的生产远程控制服务。

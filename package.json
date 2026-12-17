@@ -17,7 +17,8 @@
     "README.md",
     "docs",
     "lib",
-    "cordis.patch.yml"
+    "cordis.patch.yml",
+    "chatgpt-plugin"
   ],
   "repository": {
     "type": "git",
@@ -63,6 +64,7 @@
     "@deepseek-ai/schemastery": "3.20.0-alpha.3",
     "@modelcontextprotocol/node": "2.0.0",
     "@modelcontextprotocol/server": "2.2.0",
+    "fflate": "0.8.4",
     "zod": "4.6.6"
   },
   "devDependencies": {
@@ -109,6 +111,10 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "check": "pnpm typecheck && pnpm test && pnpm build",
+    "chatgpt-plugin:validate": "node scripts/package-chatgpt-plugin.mjs validate",
+    "chatgpt-plugin:local": "node scripts/package-chatgpt-plugin.mjs local",
+    "chatgpt-plugin:production": "node scripts/package-chatgpt-plugin.mjs production",
+    "chatgpt-plugin:all": "node scripts/package-chatgpt-plugin.mjs all",
     "prepack": "pnpm build"
   }
 }

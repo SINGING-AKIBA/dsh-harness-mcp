@@ -111,4 +111,38 @@ describe('project authorization and path isolation', () => {
       { projectId: 'workspace-0001', title: 'Registered' },
     ])
   })
+
+  it('uses a Workspace Registry that becomes available after startup', async () => {
+    const root = await tempDir()
+    const registered = {
+      id: 'workspace-0001',
+      path: root,
+      title: 'Registered',
+      createdAt: '2026-12-10T00:00:00.000Z',
+      updatedAt: '2026-12-10T00:00:00.000Z',
+      sessionIds: [],
+      getSessionHeaders: () => [],
+      attachSession: async () => {},
+      detachSession: async () => {},
+    }
+    let registry: {
+      list: () => Array<typeof registered>
+      get: (id: string) => typeof registered | undefined
+      archivedSessionIds: string[]
+    } | undefined
+    const ctx = {
+      get: (name: string) => name === 'workspaceRegistry' ? registry : undefined,
+    } as unknown as Context
+    const service = new ProjectService(ctx, { projectAllowlist: [], projectAccess: [] })
+
+    expect(await service.listProjects(peer({ kind: 'owner' }))).toEqual([])
+    registry = {
+      list: () => [registered],
+      get: (id: string) => id === registered.id ? registered : undefined,
+      archivedSessionIds: [],
+    }
+    expect(await service.listProjects(peer({ kind: 'owner' }))).toMatchObject([
+      { projectId: 'workspace-0001', title: 'Registered' },
+    ])
+  })
 })
