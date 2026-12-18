@@ -1,114 +1,119 @@
-# 配置与部署
+# Configuration and deployment
 
-## 1. 前置条件
+English | [简体中文](./configuration.zh-CN.md)
 
-- DeepSeek Harness 版本满足 package.json 的 engines.dsh。
-- 使用标准 Web Profile。
-- Profile 已加载 WebServer、client-connection、storage-json 和 storage-domain。
-- Harness 已配置一种浏览器身份认证 Provider，使登录后的浏览器请求能够解析为 Harness Peer。
-- 如需 Session/Task 工具，Profile 还必须加载 Agent Registry、Agent Loop、Agent Default Model、Agent Preset Registry、Session Persistence、Persisted Session Data、Session Projection、System Prompt、Tools、Scope 和 FileSystem Provider。
-- Agent Preset Registry 依赖 Cordis Loader / Include；同时确保 Host 提供 dsh-agent-preset-registry 声明的其他 peer services（如 dsh-settings、dsh-tools、dsh-scope、dsh-session-projection）。
-- Cordis 版本必须满足 package.json 声明的 >=4.2.0-alpha.3 <5.0.0。
-- 如需让 Agent 生成可读取的交付产物，Agent Preset 还应启用 Harness `dsh-tool-present` 工具；MCP 只读取其 `deliverables/presented` 事件，不会自行猜测或扫描项目文件。
-- MCP 对外使用 HTTPS；内部 WebServer 可以由现有反向代理转发。反向代理还需在同一 origin 暴露 Harness Web UI 和 API，以支持浏览器登录、OAuth 授权和 owner 插件包下载。
+## 1. Prerequisites
 
-插件不安装第二套 Storage backend，也不创建本地用户账号。
+- The DeepSeek Harness version satisfies `engines.dsh` in `package.json`.
+- A standard Web Profile is used.
+- The Profile has loaded WebServer, client-connection, storage-json, and storage-domain.
+- Harness has a browser identity authentication Provider configured so that requests from a signed-in browser resolve to a Harness Peer.
+- If you need Session/Task tools, the Profile must also load Agent Registry, Agent Loop, Agent Default Model, Agent Preset Registry, Session Persistence, Persisted Session Data, Session Projection, System Prompt, Tools, Scope, and a FileSystem Provider.
+- Agent Preset Registry depends on Cordis Loader / Include; also ensure the Host provides the other peer services declared by dsh-agent-preset-registry (such as dsh-settings, dsh-tools, dsh-scope, and dsh-session-projection).
+- The Cordis version must satisfy the range declared in `package.json`: `>=4.2.0-alpha.3 <5.0.0`.
+- To let an Agent produce deliverable artifacts that MCP can read, the Agent Preset should also enable the Harness `dsh-tool-present` tool. MCP only reads its `deliverables/presented` events and does not guess or scan project files.
+- MCP is served over HTTPS; an existing reverse proxy may forward to the internal WebServer. The reverse proxy must also expose the Harness Web UI and API on the same origin to support browser login, OAuth consent, and owner plugin package downloads.
 
-## 2. 启用 OAuth
+The plugin does not install a second Storage backend or create local user accounts.
 
-在目标 Profile 的插件配置中启用 OAuth：
+## 2. Enable OAuth
 
-    - id: harness-mcp
-      name: '@sanchuang-dev/dsh-harness-mcp'
-      config:
-        oauthEnabled: true
-        publicBaseUrl: 'https://harness.example.com'
-        accessTokenTtlSeconds: 3600
-        refreshTokenTtlDays: 30
-        # Only used when the Host does not provide WorkspaceRegistry.
-        projectAllowlist: []
-        # Non-owner grants. profileId is returned by get_profile.
-        projectAccess:
-          - profileId: 'dsh-REPLACE_WITH_PROFILE_ID'
-            projectIds:
-              - 'REPLACE_WITH_WORKSPACE_ID'
+Enable OAuth in the plugin configuration of the target Profile:
 
-publicBaseUrl 必须是对 ChatGPT 可访问的 HTTPS origin，不带路径、query 或 fragment。开发环境可以使用 localhost / 127.0.0.1 / ::1 的 HTTP origin。
+```yaml
+- id: harness-mcp
+  name: '@sanchuang-dev/dsh-harness-mcp'
+  config:
+    oauthEnabled: true
+    publicBaseUrl: 'https://harness.example.com'
+    accessTokenTtlSeconds: 3600
+    refreshTokenTtlDays: 30
+    # Only used when the Host does not provide WorkspaceRegistry.
+    projectAllowlist: []
+    # Non-owner grants. profileId is returned by get_profile.
+    projectAccess:
+      - profileId: 'dsh-REPLACE_WITH_PROFILE_ID'
+        projectIds:
+          - 'REPLACE_WITH_WORKSPACE_ID'
+```
 
-OAuth 默认关闭；没有 publicBaseUrl 时不要启用。
+`publicBaseUrl` must be an HTTPS origin reachable by ChatGPT, with no path, query, or fragment. Development environments may use `localhost`, `127.0.0.1`, or `::1` HTTP origins.
 
-项目来源优先使用 Harness Workspace Registry；只有 Host 未提供该服务时才使用 projectAllowlist。projectAllowlist 的 path 必须是绝对、真实存在的目录，符号链接路径会被拒绝。无论项目来源如何，非 owner 身份都必须在 projectAccess 中按 get_profile 返回的稳定 profileId 显式授权 projectId；owner 身份可访问全部已登记项目。
+OAuth is disabled by default; do not enable it without a `publicBaseUrl`.
 
-## 3. Host Connection 信任配置
+The primary project source is the Harness Workspace Registry; `projectAllowlist` is used only when the Host does not provide that service. A path in `projectAllowlist` must be an absolute, real, existing directory; symlink paths are rejected. Regardless of the project source, non-owner identities must explicitly be granted a `projectId` in `projectAccess` using the stable `profileId` returned by `get_profile`; owner identities can access every registered project.
 
-在现有 client-connection 插件配置中，将公共 MCP 主机加入 trustedHosts。不要在 Profile 中重复添加第二个 client-connection 插件。
+## 3. Host Connection trust configuration
 
-示意：
+In the existing client-connection plugin configuration, add the public MCP host to `trustedHosts`. Do not add a second client-connection plugin to the Profile.
 
-    trustedHosts:
-      - harness.example.com
+Example:
 
-如果反向代理会转发 Origin，还应根据实际部署策略允许预期的客户端来源。保持其他未使用的主机和来源不在 allowlist 中。
+```yaml
+trustedHosts:
+  - harness.example.com
+```
 
-## 4. 浏览器授权
+If the reverse proxy forwards Origin headers, also allow the expected client origins according to the deployment policy. Keep other unused hosts and origins out of the allowlist.
 
-OAuth 授权页复用 Harness 当前登录身份，不会另外要求一套 MCP 密码：
+## 4. Browser authorization
 
-1. 在同一个浏览器中打开 Harness 的签名 Web 入口并完成登录。
-2. 在 ChatGPT 网页打开 **Plugins**，选择 **+ → Add custom MCP server**。
-3. 填写名称，Connection 填写 `https://harness.example.com/mcp`，Authentication 选择 OAuth。
-4. 阅读风险提示并确认，选择 **Create as a plugin**，检查扫描出的工具和权限。
-5. ChatGPT 通过 OAuth metadata 发现 Authorization Server 和 Protected Resource；浏览器打开 Harness 授权页后，检查客户端名称和请求 scope 并确认授权。
-6. 新建对话，在输入框输入 `@` 并选择该插件，验证工具调用；重要写操作可能会由 ChatGPT 请求确认。
+The OAuth consent page reuses the current Harness login identity and does not require a separate MCP password:
 
-Harness owner 还可以在同一浏览器中打开 `https://<publicBaseUrl>/harness-mcp/chatgpt-plugin.zip`，下载当前部署域名生成的 ChatGPT/Codex 插件 ZIP；该入口只允许 owner 使用。插件包内容与导入说明见 [ChatGPT 插件包](./chatgpt-plugin.md)。
+1. Open the signed Harness Web entry in the same browser and sign in.
+2. In ChatGPT on the web, open **Plugins** and choose **+ → Add custom MCP server**.
+3. Enter a name, set Connection to `https://harness.example.com/mcp`, and set Authentication to OAuth.
+4. Read and confirm the risk notice, choose **Create as a plugin**, and review the discovered tools and permissions.
+5. ChatGPT discovers the Authorization Server and Protected Resource through OAuth metadata. When the browser opens the Harness consent page, review the client name and requested scopes, then authorize.
+6. Start a new conversation, type `@` in the message box, and select the plugin to verify tool calls; ChatGPT may ask for confirmation on important write operations.
 
-OpenAI 当前帮助文档将自定义 MCP 服务器连接列为 ChatGPT Business、Enterprise 和 Edu 网页版功能；Plus 个人账户若没有 **Add custom MCP server** 入口，通常是套餐/工作区权限限制，而不是本 MCP 服务端故障。以当前账户 UI 和工作区管理员策略为准。
+The Harness owner can also open `https://<publicBaseUrl>/harness-mcp/chatgpt-plugin.zip` in the same browser to download the ChatGPT/Codex plugin ZIP generated for the deployment domain; only the owner can use this endpoint. See [ChatGPT plugin package](./chatgpt-plugin.md) for the package contents and import instructions.
 
-当前可用工具及 scope：
+OpenAI's current help documentation lists custom MCP server connections as a ChatGPT Business, Enterprise, and Edu web feature. If a personal Plus account does not show the **Add custom MCP server** entry point, this is usually a plan or workspace permission limitation, not a failure of this MCP server. Follow the current account UI and workspace administrator policy.
 
-| 工具 | Scope |
+The available tools and scopes are:
+
+| Tool | Scope |
 |---|---|
 | health | mcp:health |
 | get_profile | profile:read |
 | list_projects / inspect_project | projects:read |
 | list_agent_presets / list_sessions | sessions:read |
 | create_session | sessions:write |
-| start_task | tasks:execute（必须提供 UUID requestId） |
+| start_task | tasks:execute (a UUID requestId is required) |
 | get_task_status / get_task_logs | tasks:read |
 | list_task_artifacts / get_artifact | artifacts:read |
 | send_task_message | tasks:write |
 | cancel_task | tasks:cancel |
 
-审计记录由插件写入 Harness Storage Domain，保留最近 90 天且最多 100,000 条；不会保存任务 prompt、消息正文、文件内容或 OAuth 凭据。
+The plugin writes audit records to Harness Storage Domain, retaining the most recent 90 days and at most 100,000 records. It does not store task prompts, message bodies, file contents, or OAuth credentials.
 
-## 5. ChatGPT 端连接资格
+## 5. ChatGPT connection eligibility
 
-请先确认当前 ChatGPT 账户/工作区允许创建自定义 MCP 连接。OpenAI 帮助文档：[Connecting custom MCP servers in ChatGPT](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)。该文档当前列出的可用套餐为 Business、Enterprise/Edu；Plus 个人账户若没有自定义 MCP 入口，需先解决账户或工作区权限。
+First confirm that the current ChatGPT account or workspace allows custom MCP connections. OpenAI help: [Connecting custom MCP servers in ChatGPT](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt). The document currently lists Business, Enterprise/Edu as supported plans; if a Plus personal account does not have the custom MCP entry point, resolve the account or workspace permission first.
 
-OAuth discovery 会公布 `offline_access` 和 refresh-token 支持，避免 access token 到期后无法续期。
+OAuth discovery advertises `offline_access` and refresh-token support so an access token can be renewed after it expires.
 
-## 6. OAuth 端点
+## 6. OAuth endpoints
 
-- MCP resource：/mcp
-- Authorization Server Metadata：/.well-known/oauth-authorization-server
-- Protected Resource Metadata：/.well-known/oauth-protected-resource/mcp
-- Dynamic Client Registration：/oauth/register
-- Authorization：/oauth/authorize
-- Token：/oauth/token
-- Revocation：/oauth/revoke
+- MCP resource: `/mcp`
+- Authorization Server Metadata: `/.well-known/oauth-authorization-server`
+- Protected Resource Metadata: `/.well-known/oauth-protected-resource/mcp`
+- Dynamic Client Registration: `/oauth/register`
+- Authorization: `/oauth/authorize`
+- Token: `/oauth/token`
+- Revocation: `/oauth/revoke`
 
-## 7. 安全要求
+## 7. Security requirements
 
-- 公网必须使用 TLS。
-- 不要把 access token、refresh token 或授权码写入日志、工单或配置文件。
-- 不要在 OAuth 完成前开放项目、Session、任务或文件工具。
-- 仅开放明确需要的 Host Connection trustedHosts。
+- The public origin must use TLS.
+- Do not write access tokens, refresh tokens, or authorization codes to logs, tickets, or configuration files.
+- Do not expose project, Session, task, or file tools before OAuth is complete.
+- Allow only the Host Connection `trustedHosts` that are explicitly required.
 
+## 8. Nginx reverse proxy example
 
-## 8. Nginx 反向代理示例
-
-OAuth 授权页和插件包下载都依赖同域的 Harness 浏览器登录会话，因此公网 origin 需要能访问 Harness Web UI、API、`/mcp`、OAuth 路由和 `/harness-mcp/`。下面的示例将整站代理到 Harness，并为 `/mcp` 单独关闭缓冲。将 `127.0.0.1:PORT` 替换为现有 Harness WebServer 实际监听地址；TLS 证书由现有 Nginx/证书管理流程提供。`map` 和 `server` 配置需要放在 Nginx 的 `http {}` 上下文。
+The OAuth consent page and plugin package download both depend on a browser login session for Harness on the same origin, so the public origin must expose the Harness Web UI, API, `/mcp`, OAuth routes, and `/harness-mcp/`. The example below proxies the entire site to Harness and disables buffering for `/mcp` only. Replace `127.0.0.1:PORT` with the actual listen address of the existing Harness WebServer; TLS certificates are provided by the existing Nginx/certificate management process. The `map` and `server` configuration must be placed in Nginx's `http {}` context.
 
 ```nginx
 map $http_upgrade $connection_upgrade {
@@ -151,16 +156,16 @@ server {
 }
 ```
 
-确认 Nginx 没有缓存、缓冲或改写 `/mcp` 的 Streamable HTTP 响应；OAuth、metadata 和插件包下载路径必须保留原始 URI。部署后从公网检查 `/mcp` 返回的 OAuth challenge、两个 metadata 路径，以及 owner 下载入口。
+Confirm that Nginx does not cache, buffer, or rewrite `/mcp` Streamable HTTP responses; OAuth, metadata, and plugin package download paths must preserve the original URI. After deployment, check from the public network that `/mcp` returns the OAuth challenge, that both metadata paths respond, and that the owner download endpoint works.
 
-## 9. 故障排查
+## 9. Troubleshooting
 
-- **ChatGPT 连接时返回 401**：先检查 `WWW-Authenticate` 中的 `resource_metadata`，确认 OAuth discovery 可从公网访问，再完成浏览器授权。
-- **授权页提示需要登录 Harness**：先在同一浏览器打开 Harness 签名 Web 入口登录，再重新发起 ChatGPT 授权。
-- **OAuth 授权成功但 token 到期后失联**：检查 metadata 是否公布 `offline_access`，授权请求是否包含该 scope，以及 token endpoint 是否返回 refresh token。
-- **工具列表缺少项目/Session/Task 工具**：检查 Profile 是否加载了本文件列出的 Agent、Session、Persisted Data、FileSystem 和 Agent Preset Registry 依赖；插件会在必要服务缺失时关闭这些工具。
-- **项目列表为空**：确认 Workspace Registry 是否有项目；非 owner 还需在 `projectAccess` 中用 `get_profile` 返回的 profileId 授权相应 projectId。
-- **产物列表为空**：确认执行任务的 Agent Preset 启用了 `dsh-tool-present`，且 Agent 实际发布了 `deliverables/presented` 事件。
-- **任务状态为 interrupted**：表示 Harness 重启时无法证明任务是否完成；插件不会自动重放。检查对应 Harness Session 后，再由用户显式创建新任务。
-- **工具定义变更后 ChatGPT 仍使用旧 schema**：在 ChatGPT 的插件管理界面刷新工具列表并重新检查权限。
-- **插件下载入口返回 401、403 或 503**：401 表示浏览器还没有同域 Harness 登录会话，先登录 Web UI；403 表示当前账号不是 owner；503 表示 OAuth 未启用，需检查 `oauthEnabled` 和 `publicBaseUrl`。
+- **ChatGPT connection returns 401**: Check `resource_metadata` in `WWW-Authenticate`, confirm that OAuth discovery is publicly reachable, and then complete browser authorization.
+- **The consent page asks you to sign in to Harness**: Open the signed Harness Web entry in the same browser, sign in, and start ChatGPT authorization again.
+- **OAuth succeeds but the connection fails when the token expires**: Check that metadata advertises `offline_access`, that the authorization request includes that scope, and that the token endpoint returns a refresh token.
+- **Project/Session/Task tools are missing**: Check that the Profile loads the Agent, Session, Persisted Data, FileSystem, and Agent Preset Registry dependencies listed in this document; the plugin disables these tools when required services are missing.
+- **Project list is empty**: Confirm that Workspace Registry contains projects; non-owner identities must also be granted the relevant `projectId` in `projectAccess` using the `profileId` returned by `get_profile`.
+- **Artifact list is empty**: Confirm that the Agent Preset running the task enables `dsh-tool-present` and that the Agent actually published `deliverables/presented` events.
+- **Task status is interrupted**: Harness could not prove whether the task completed when it restarted; the plugin does not replay it automatically. Inspect the corresponding Harness Session and then create a new task explicitly.
+- **ChatGPT still uses an old schema after a tool definition changes**: Refresh the tool list and review permissions in ChatGPT's plugin management interface.
+- **Plugin download returns 401, 403, or 503**: 401 means the browser has no Harness login session for that origin; sign in to the Web UI first. 403 means the current account is not the owner. 503 means OAuth is not enabled; check `oauthEnabled` and `publicBaseUrl`.
