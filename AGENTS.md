@@ -2,9 +2,9 @@
 
 Before changing code, read these files in order:
 
-1. docs/task-contract.md
-2. docs/architecture.md
-3. docs/security.md
+1. README.md
+2. docs/configuration.md
+3. docs/chatgpt-plugin.md
 4. The relevant open GitHub Issue and current implementation.
 
 ## Engineering rules
@@ -30,7 +30,6 @@ Before changing code, read these files in order:
 
 - Work on a feature branch; do not develop directly on main.
 - Keep each change small and verifiable.
-- Update the task contract when an accepted behavior or boundary changes.
 - Run pnpm check before opening or updating a PR.
 - Link commits and PRs to the relevant Issues.
 - Do not merge a PR unless the user explicitly asks for merging.

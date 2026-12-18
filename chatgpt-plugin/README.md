@@ -101,8 +101,6 @@ Without `--origin`, the production ZIP contains `https://your-domain.com` placeh
 2. Open the plugin setup and complete OAuth in the browser using the Harness account that should own the Agent tasks.
 3. Confirm the plugin exposes the DSH tools, then ask it to list projects as a smoke test.
 
-The plugin has not been validated inside a real ChatGPT deployment in this repository environment. Local DSH OAuth and MCP checks are covered by the repository tests; a real ChatGPT import and task run still requires a reachable host and a final client-side check.
-
 ## References
 
 - [Package your plugin](https://developers.openai.com/plugins/build/plugins)
