@@ -251,7 +251,18 @@ describe('real Harness Agent task orchestration', () => {
       const symlinkPath = join(projectRoot, 'outside-link.txt')
       await writeFile(safePath, 'result api_key=artifact-secret-value')
       await writeFile(outsidePath, 'outside data')
-      await symlink(outsidePath, symlinkPath)
+      let escapePath: string
+      try {
+        await symlink(outsidePath, symlinkPath)
+        escapePath = symlinkPath
+      } catch (error) {
+        // Unprivileged Windows accounts cannot create file symlinks. A
+        // directory junction provides the same out-of-project escape case.
+        if (process.platform !== 'win32' || (error as NodeJS.ErrnoException).code !== 'EPERM') throw error
+        const junctionPath = join(projectRoot, 'outside-junction')
+        await symlink(outsideRoot, junctionPath, 'junction')
+        escapePath = join(junctionPath, 'outside.txt')
+      }
 
       const session = await tasks.createSession(peer, projectId, 'standard')
       const agent = host.ctx.agents.get(SessionId(session.sessionId))
@@ -265,7 +276,7 @@ describe('real Harness Agent task orchestration', () => {
         callId: 'artifact-present-test',
         files: [
           { path: await realpath(safePath), description: 'Safe result' },
-          { path: symlinkPath, description: 'Symlink escape' },
+          { path: escapePath, description: 'Link escape' },
           { path: outsidePath, description: 'Outside project' },
         ],
       })
