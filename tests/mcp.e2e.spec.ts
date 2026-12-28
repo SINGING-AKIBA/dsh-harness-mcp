@@ -1,7 +1,12 @@
+import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import HarnessMcp from '../src/index.js'
 import { createTestHost, type TestHost } from './support.js'
+
+const { version: pluginVersion } = JSON.parse(
+  readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+) as { version: string }
 
 describe('remote MCP Streamable HTTP endpoint', () => {
   let host: TestHost
@@ -33,7 +38,7 @@ describe('remote MCP Streamable HTTP endpoint', () => {
     expect(result.structuredContent).toMatchObject({
       status: 'ok',
       service: 'dsh-harness-mcp',
-      version: '0.1.0',
+      version: pluginVersion,
     })
   })
 })

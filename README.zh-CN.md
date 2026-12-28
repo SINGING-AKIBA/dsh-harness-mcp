@@ -15,7 +15,7 @@
 
 ## 前置条件
 
-- DeepSeek Harness 版本满足 `package.json` 的 `engines.dsh` 要求
+- DeepSeek Harness `>=0.4.0-alpha.1 <0.5.0`
 - 标准 Web Profile 已加载 WebServer、client-connection、storage-json 和 storage-domain
 - Harness 已配置可用的浏览器登录认证 Provider
 - 使用 Session/Task 工具时，Profile 还需要加载对应的 Agent、Session、持久化、FileSystem 和 Agent Preset 服务；完整依赖见 [配置与部署](./docs/configuration.zh-CN.md)
@@ -27,7 +27,7 @@
 在现有 DSH Profile 中安装：
 
 ```powershell
-dsh plugin --profile <profile> add git+https://github.com/SINGING-AKIBA/dsh-harness-mcp.git
+dsh plugin --profile <profile> add git+https://github.com/SINGING-AKIBA/dsh-harness-mcp.git#v0.2.0
 ```
 
 首次从 Git 安装时，pnpm 可能需要显式允许本包的构建脚本；只允许 `@sanchuang-dev/dsh-harness-mcp`，不要全局放开所有构建脚本。
