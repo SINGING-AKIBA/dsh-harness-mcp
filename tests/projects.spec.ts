@@ -23,6 +23,38 @@ function peer(principal: Record<string, unknown>): PeerScope {
   return { principal } as unknown as PeerScope
 }
 
+function registeredWorkspace(id: string, environmentId: string) {
+  return {
+    id,
+    defaultEnvironmentId: environmentId,
+    title: 'Registered',
+    createdAt: '2026-12-10T00:00:00.000Z',
+    updatedAt: '2026-12-10T00:00:00.000Z',
+    sessionIds: [],
+    getSessionHeaders: () => [],
+    attachSession: async () => {},
+    detachSession: async () => {},
+  }
+}
+
+function workspaceRegistry(
+  workspaces: ReturnType<typeof registeredWorkspace>[],
+  directories: Map<string, string>,
+) {
+  return {
+    list: () => workspaces,
+    get: (id: string) => workspaces.find(workspace => workspace.id === id),
+    archivedSessionIds: [],
+    environments: {
+      mainDirectory: (id: string) => {
+        const directory = directories.get(id)
+        if (directory === undefined) throw new Error('unknown environment')
+        return directory
+      },
+    },
+  }
+}
+
 afterEach(async () => {
   await Promise.all(roots.splice(0).map(path => rm(path, { recursive: true, force: true })))
 })
@@ -85,22 +117,14 @@ describe('project authorization and path isolation', () => {
     expect(await realpath(root)).toBe(outside)
   })
 
-  it('does not fall back to configured paths when Workspace Registry exists', async () => {
+  it('reads the main directory of the default environment and follows environment updates', async () => {
     const root = await tempDir()
-    const registered = {
-      id: 'workspace-0001',
-      path: root,
-      title: 'Registered',
-      createdAt: '2026-12-10T00:00:00.000Z',
-      updatedAt: '2026-12-10T00:00:00.000Z',
-      sessionIds: [],
-      getSessionHeaders: () => [],
-      attachSession: async () => {},
-      detachSession: async () => {},
-    }
+    const moved = await tempDir()
+    const registered = registeredWorkspace('workspace-0001', 'environment-0001')
+    const directories = new Map([[registered.defaultEnvironmentId, root]])
     const ctx = {
       get: (name: string) => name === 'workspaceRegistry'
-        ? { list: () => [registered], get: (id: string) => id === registered.id ? registered : undefined, archivedSessionIds: [] }
+        ? workspaceRegistry([registered], directories)
         : undefined,
     } as unknown as Context
     const service = new ProjectService(ctx, {
@@ -110,37 +134,27 @@ describe('project authorization and path isolation', () => {
     expect(await service.listProjects(peer({ kind: 'owner' }))).toMatchObject([
       { projectId: 'workspace-0001', title: 'Registered' },
     ])
+    expect(await service.requireProject(peer({ kind: 'owner' }), registered.id)).toMatchObject({ path: root })
+
+    directories.set(registered.defaultEnvironmentId, moved)
+    expect(await service.listProjects(peer({ kind: 'owner' }))).toMatchObject([
+      { projectId: 'workspace-0001', title: 'Registered', status: 'ok' },
+    ])
+    expect(await service.requireProject(peer({ kind: 'owner' }), registered.id)).toMatchObject({ path: moved })
   })
 
   it('uses a Workspace Registry that becomes available after startup', async () => {
     const root = await tempDir()
-    const registered = {
-      id: 'workspace-0001',
-      path: root,
-      title: 'Registered',
-      createdAt: '2026-12-10T00:00:00.000Z',
-      updatedAt: '2026-12-10T00:00:00.000Z',
-      sessionIds: [],
-      getSessionHeaders: () => [],
-      attachSession: async () => {},
-      detachSession: async () => {},
-    }
-    let registry: {
-      list: () => Array<typeof registered>
-      get: (id: string) => typeof registered | undefined
-      archivedSessionIds: string[]
-    } | undefined
+    const registered = registeredWorkspace('workspace-0001', 'environment-0001')
+    const directories = new Map([[registered.defaultEnvironmentId, root]])
+    let registry: ReturnType<typeof workspaceRegistry> | undefined
     const ctx = {
       get: (name: string) => name === 'workspaceRegistry' ? registry : undefined,
     } as unknown as Context
     const service = new ProjectService(ctx, { projectAllowlist: [], projectAccess: [] })
 
     expect(await service.listProjects(peer({ kind: 'owner' }))).toEqual([])
-    registry = {
-      list: () => [registered],
-      get: (id: string) => id === registered.id ? registered : undefined,
-      archivedSessionIds: [],
-    }
+    registry = workspaceRegistry([registered], directories)
     expect(await service.listProjects(peer({ kind: 'owner' }))).toMatchObject([
       { projectId: 'workspace-0001', title: 'Registered' },
     ])

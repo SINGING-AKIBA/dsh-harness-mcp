@@ -437,7 +437,6 @@ export class TaskService {
     }
     const header = (await this.projectHeaders(peer, project)).find(item => String(item.id) === sessionId)
     if (header === undefined) throw new TaskServiceError('session_not_found_in_project')
-    if (header.cwd !== project.path) throw new TaskServiceError('session_project_mismatch')
     return { project, header }
   }
 
@@ -506,7 +505,6 @@ export class TaskService {
     const id = SessionId(String(header.id))
     const existing = this.ctx.agents.get(id)
     if (existing !== undefined) {
-      if (existing.session.header.cwd !== project.path) throw new TaskServiceError('session_project_mismatch')
       if (existing.session.header.agentPreset === undefined) throw new TaskServiceError('session_missing_agent_preset')
       if (existing.status !== 'idle') throw new TaskServiceError('session_agent_busy')
       return existing
@@ -869,7 +867,7 @@ export class TaskService {
     const live = this.ctx.agents.get(id)
     if (live !== undefined) {
       const session = live.session
-      if (session.header.cwd !== project.path || session.header.agentPreset !== record.agentPreset) {
+      if (session.header.agentPreset !== record.agentPreset) {
         throw new TaskServiceError('session_project_mismatch')
       }
       return await operation({
@@ -885,7 +883,7 @@ export class TaskService {
     } catch {
       throw new TaskServiceError('session_history_unavailable')
     }
-    if (data.header.cwd !== project.path || data.header.agentPreset !== record.agentPreset) {
+    if (data.header.agentPreset !== record.agentPreset) {
       throw new TaskServiceError('session_project_mismatch')
     }
     return await operation({
