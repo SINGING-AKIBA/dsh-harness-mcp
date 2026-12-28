@@ -3,26 +3,9 @@ import { isAbsolute, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
 import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
+import type { Workspace, WorkspaceId, WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import type { Config as PluginConfig } from '../config.js'
 import { principalProfileId } from '../oauth/utils.js'
-
-interface WorkspaceLike {
-  readonly id: string
-  readonly path: string
-  readonly title: string
-  readonly createdAt: string
-  readonly updatedAt: string
-  readonly sessionIds: readonly string[]
-  getSessionHeaders(): readonly SessionHeader[]
-  attachSession(sessionId: SessionId): Promise<void>
-  detachSession(sessionId: SessionId): Promise<void>
-}
-
-interface WorkspaceRegistryLike {
-  list(): WorkspaceLike[]
-  get(id: string): WorkspaceLike | undefined
-  readonly archivedSessionIds: readonly string[]
-}
 
 export type ProjectStatus = 'ok' | 'missing-dir' | 'invalid-path' | 'inaccessible'
 
@@ -41,7 +24,7 @@ export interface AuthorizedProject {
   title: string
   path: string
   sessionIds: readonly string[]
-  workspace?: WorkspaceLike
+  workspace?: Workspace
   createdAt?: string
   updatedAt?: string
 }
@@ -50,7 +33,7 @@ interface ProjectRecord {
   id: string
   title: string
   path: string
-  workspace?: WorkspaceLike
+  workspace?: Workspace
   createdAt?: string
   updatedAt?: string
 }
@@ -118,8 +101,23 @@ export class ProjectService {
   private readonly accessByProfile = new Map<string, Set<string>>()
 
   /** Resolve per call because the optional registry can mount after plugin startup. */
-  private get registry(): WorkspaceRegistryLike | undefined {
-    return service<WorkspaceRegistryLike>(this.ctx, 'workspaceRegistry')
+  private get registry(): WorkspaceRegistry | undefined {
+    return service<WorkspaceRegistry>(this.ctx, 'workspaceRegistry')
+  }
+
+  /**
+   * Read the directory new Sessions start in. Since DSH 0.4 a Workspace owns
+   * an environment instead of exposing the former `Workspace.path` field.
+   */
+  private workspaceRecord(workspace: Workspace, registry: WorkspaceRegistry): ProjectRecord {
+    return {
+      id: workspace.id,
+      title: workspace.title,
+      path: registry.environments.mainDirectory(workspace.defaultEnvironmentId),
+      workspace,
+      createdAt: workspace.createdAt,
+      updatedAt: workspace.updatedAt,
+    }
   }
 
   constructor(ctx: Context, config: Pick<PluginConfig, 'projectAllowlist' | 'projectAccess'>) {
@@ -150,15 +148,9 @@ export class ProjectService {
   }
 
   private records(): ProjectRecord[] {
-    if (this.registry !== undefined) {
-      return this.registry.list().map(workspace => ({
-        id: workspace.id,
-        title: workspace.title,
-        path: workspace.path,
-        workspace,
-        createdAt: workspace.createdAt,
-        updatedAt: workspace.updatedAt,
-      }))
+    const registry = this.registry
+    if (registry !== undefined) {
+      return registry.list().map(workspace => this.workspaceRecord(workspace, registry))
     }
     return this.allowlist.map(project => ({
       id: project.id,
@@ -169,17 +161,11 @@ export class ProjectService {
 
   private findRecord(projectId: string): ProjectRecord | undefined {
     if (!safeProjectId(projectId)) return undefined
-    if (this.registry !== undefined) {
-      const workspace = this.registry.get(projectId)
+    const registry = this.registry
+    if (registry !== undefined) {
+      const workspace = registry.get(projectId as WorkspaceId)
       if (workspace === undefined) return undefined
-      return {
-        id: workspace.id,
-        title: workspace.title,
-        path: workspace.path,
-        workspace,
-        createdAt: workspace.createdAt,
-        updatedAt: workspace.updatedAt,
-      }
+      return this.workspaceRecord(workspace, registry)
     }
     const project = this.allowlist.find(item => item.id === projectId)
     return project === undefined ? undefined : { id: project.id, title: project.title, path: project.path }

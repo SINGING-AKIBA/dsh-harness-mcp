@@ -4,7 +4,7 @@ English | [简体中文](./configuration.zh-CN.md)
 
 ## 1. Prerequisites
 
-- The DeepSeek Harness version satisfies `engines.dsh` in `package.json`.
+- DeepSeek Harness `>=0.4.0-alpha.1 <0.5.0`.
 - A standard Web Profile is used.
 - The Profile has loaded WebServer, client-connection, storage-json, and storage-domain.
 - Harness has a browser identity authentication Provider configured so that requests from a signed-in browser resolve to a Harness Peer.

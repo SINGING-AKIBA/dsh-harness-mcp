@@ -15,7 +15,7 @@ A native Cordis plugin for DeepSeek Harness that exposes an MCP Streamable HTTP 
 
 ## Requirements
 
-- A DeepSeek Harness version that satisfies `engines.dsh` in `package.json`
+- DeepSeek Harness `>=0.4.0-alpha.1 <0.5.0`
 - A standard Web Profile with WebServer, client-connection, storage-json, and storage-domain loaded
 - A browser authentication Provider configured in Harness
 - For Session/Task tools, the Profile must also load the corresponding Agent, Session, persistence, FileSystem, and Agent Preset services; see [Configuration and deployment](./docs/configuration.md) for the full dependency list
@@ -27,7 +27,7 @@ A native Cordis plugin for DeepSeek Harness that exposes an MCP Streamable HTTP 
 Install into an existing DSH Profile:
 
 ```powershell
-dsh plugin --profile <profile> add git+https://github.com/SINGING-AKIBA/dsh-harness-mcp.git
+dsh plugin --profile <profile> add git+https://github.com/SINGING-AKIBA/dsh-harness-mcp.git#v0.2.0
 ```
 
 When installing from Git for the first time, pnpm may ask you to explicitly allow this package's build scripts. Allow only `@sanchuang-dev/dsh-harness-mcp`; do not allow all build scripts globally.

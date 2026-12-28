@@ -24,7 +24,7 @@ import { TaskService } from './control/tasks.js'
 
 export { Config }
 export const name = 'harness-mcp'
-export const inject = ['webServer', 'connection', 'connection.authentication', 'storageDomain']
+export const inject = ['webServer', 'connection', 'connection:authentication', 'storageDomain']
 // Advertise the full tool scope set so clients that select OAuth scopes from
 // the unauthenticated challenge request the complete plugin permission set.
 const SCOPE_CHALLENGE = SUPPORTED_SCOPES.join(' ')

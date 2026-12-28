@@ -16,6 +16,7 @@ import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import * as SessionPersistenceJsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import type {} from '@deepseek-ai/dsh-tool-present'
+import WorkspaceRegistry from '@deepseek-ai/dsh-workspace'
 import { ProjectService } from '../src/control/projects.js'
 import { TaskDomain, TaskService, type TaskRecord } from '../src/control/tasks.js'
 import { principalFingerprint, principalProfileId } from '../src/oauth/utils.js'
@@ -250,7 +251,18 @@ describe('real Harness Agent task orchestration', () => {
       const symlinkPath = join(projectRoot, 'outside-link.txt')
       await writeFile(safePath, 'result api_key=artifact-secret-value')
       await writeFile(outsidePath, 'outside data')
-      await symlink(outsidePath, symlinkPath)
+      let escapePath: string
+      try {
+        await symlink(outsidePath, symlinkPath)
+        escapePath = symlinkPath
+      } catch (error) {
+        // Unprivileged Windows accounts cannot create file symlinks. A
+        // directory junction provides the same out-of-project escape case.
+        if (process.platform !== 'win32' || (error as NodeJS.ErrnoException).code !== 'EPERM') throw error
+        const junctionPath = join(projectRoot, 'outside-junction')
+        await symlink(outsideRoot, junctionPath, 'junction')
+        escapePath = join(junctionPath, 'outside.txt')
+      }
 
       const session = await tasks.createSession(peer, projectId, 'standard')
       const agent = host.ctx.agents.get(SessionId(session.sessionId))
@@ -264,7 +276,7 @@ describe('real Harness Agent task orchestration', () => {
         callId: 'artifact-present-test',
         files: [
           { path: await realpath(safePath), description: 'Safe result' },
-          { path: symlinkPath, description: 'Symlink escape' },
+          { path: escapePath, description: 'Link escape' },
           { path: outsidePath, description: 'Outside project' },
         ],
       })
@@ -360,6 +372,81 @@ describe('real Harness Agent task orchestration', () => {
       await tasks?.dispose()
       await host.dispose()
       await rm(projectRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps a workspace session usable after DSH 0.4 changes its main directory', async () => {
+    const host = await createTestHost()
+    const projectRoot = await mkdtemp(join(tmpdir(), 'dsh-mcp-workspace-project-'))
+    const movedRoot = await mkdtemp(join(tmpdir(), 'dsh-mcp-workspace-moved-'))
+    let tasks: TaskService | undefined
+    let unregisterAdapter: (() => void) | undefined
+    try {
+      unregisterAdapter = await mountAgentRuntime(host, new FixedTextAdapter([
+        'first workspace task completed',
+        'task after moving workspace completed',
+      ]))
+      await host.ctx.plugin(WorkspaceRegistry)
+      const workspace = await host.ctx.workspaceRegistry.create(await realpath(projectRoot))
+      const projectId = String(workspace.id)
+      const peer = {
+        id: 'mcp-workspace-owner-peer',
+        principal: { kind: 'owner' },
+      } as unknown as PeerScope
+      const projects = new ProjectService(host.ctx, {
+        projectAllowlist: [{ id: 'project-fallback-9999', title: 'Unused fallback', path: movedRoot }],
+        projectAccess: [],
+      })
+      tasks = new TaskService(host.ctx, projects)
+      await tasks.initialize()
+
+      expect(await projects.listProjects(peer)).toMatchObject([{ projectId, status: 'ok' }])
+      const session = await tasks.createSession(peer, projectId, 'standard')
+      expect([...workspace.sessionIds].map(String)).toContain(session.sessionId)
+      expect(await tasks.listSessions(peer, projectId)).toMatchObject([{
+        sessionId: session.sessionId,
+        projectId,
+        agentPreset: 'standard',
+      }])
+
+      const first = await tasks.startTask(peer, projectId, session.sessionId, 'Complete the first workspace task.', randomUUID())
+      await host.ctx.agents.get(SessionId(session.sessionId))!.whenIdle()
+      expect((await tasks.getTaskStatus(peer, first.taskId)).status).toBe('completed')
+
+      // Simulate changing the workspace's main folder while a session made by
+      // this plugin still records the old cwd. Membership is by workspace id.
+      await tasks.dispose()
+      tasks = undefined
+      await host.ctx.workspaceRegistry.environments.setResources(
+        workspace.defaultEnvironmentId,
+        [{ kind: 'dir', path: await realpath(movedRoot) }],
+      )
+      expect(await projects.requireProject(peer, projectId)).toMatchObject({
+        path: await realpath(movedRoot),
+      })
+
+      tasks = new TaskService(host.ctx, projects)
+      await tasks.initialize()
+      expect(await tasks.listSessions(peer, projectId)).toMatchObject([{ sessionId: session.sessionId }])
+      const second = await tasks.startTask(
+        peer,
+        projectId,
+        session.sessionId,
+        'Complete the task after the workspace main directory moved.',
+        randomUUID(),
+      )
+      const resumed = host.ctx.agents.get(SessionId(session.sessionId))
+      expect(resumed).toBeDefined()
+      await resumed!.whenIdle()
+      expect((await tasks.getTaskStatus(peer, second.taskId)).status).toBe('completed')
+      const logs = await tasks.getTaskLogs(peer, second.taskId)
+      expect(logs.events.some(event => event.summary.includes('task after moving workspace completed'))).toBe(true)
+    } finally {
+      unregisterAdapter?.()
+      await tasks?.dispose()
+      await host.dispose()
+      await rm(projectRoot, { recursive: true, force: true })
+      await rm(movedRoot, { recursive: true, force: true })
     }
   })
 })

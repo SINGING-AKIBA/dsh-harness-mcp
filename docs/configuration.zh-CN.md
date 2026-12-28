@@ -4,7 +4,7 @@
 
 ## 1. 前置条件
 
-- DeepSeek Harness 版本满足 package.json 的 engines.dsh。
+- DeepSeek Harness `>=0.4.0-alpha.1 <0.5.0`。
 - 使用标准 Web Profile。
 - Profile 已加载 WebServer、client-connection、storage-json 和 storage-domain。
 - Harness 已配置一种浏览器身份认证 Provider，使登录后的浏览器请求能够解析为 Harness Peer。
